@@ -659,6 +659,19 @@ function Line-Rank([string]$id,$rankMap){
   return 900
 }
 
+# 行沉底权重：不可用(红)=2 / 探活失败(橙)=1 / 正常=0；ZCode 监控行永远置顶(-1)
+function Row-Sink($t,$lmap,$kmap){
+  $id=[string]$t.id
+  if($id -eq 'zcode-context'){ return -1 }
+  $st=[string]$t.status
+  if($st -like 'blocked*' -or $st -like 'disabled*' -or $st -like 'not-purchased*' -or $st -like 'expired*'){ return 2 }
+  $k=$lineKey[$id]
+  if(-not $k){ if($id -eq 'openai-gemini'){ $k='openai/gemini' } else { $k=$id } }
+  if($kmap -and $kmap.ContainsKey($k) -and ([string]$kmap[$k].auth -ne 'ok')){ return 2 }
+  if(-not (Line-Ok $id $lmap)){ return 1 }
+  return 0
+}
+
 # 线路行右侧追加「探活延迟 + 模型数」详情（各分支都在天数/额度之后调用）
 function Add-LineDetail([string]$id,[string]$right,[int]$modelCount,$map){
   if($id -eq 'zcode-context'){ return $right }
@@ -710,9 +723,9 @@ function Build-Rows{
     $ri = 0
     if($lines.recommended_order){ foreach($ro in @($lines.recommended_order)){ if(-not $rankMap.ContainsKey([string]$ro)){ $rankMap[[string]$ro] = $ri; $ri++ } } }
     if($script:sortMode -eq 'auto'){
-      $items = @($items | Sort-Object -Property @{Expression={ -(Line-Ok $_.id $lineMap) }} , @{Expression={ Line-Lat $_.id $lineMap }})
+      $items = @($items | Sort-Object -Property @{Expression={ Row-Sink $_ $lineMap $keyMap }}, @{Expression={ -(Line-Ok $_.id $lineMap) }} , @{Expression={ Line-Lat $_.id $lineMap }})
     }else{
-      $items = @($items | Sort-Object -Property @{Expression={ Line-Rank $_.id $rankMap }})
+      $items = @($items | Sort-Object -Property @{Expression={ Row-Sink $_ $lineMap $keyMap }}, @{Expression={ Line-Rank $_.id $rankMap }})
     }
     $script:recLines = @()
     foreach($t in $items){
@@ -832,7 +845,7 @@ function Build-Rows{
         $lk = $null
         if($t.id -eq 'qiniu-conatus' -and $lineMap.ContainsKey('qiniu')){ $lk=$lineMap['qiniu'] }
         if($t.id -eq 'moma-deepseek'  -and $lineMap.ContainsKey('moma')){ $lk=$lineMap['moma'] }
-        if($lk -and -not $lk.ok){ $right='上游断·'+$right; if($dot -eq $C.green){ $dot=$C.orange; $fill=$C.orange } }
+        if($lk -and -not $lk.ok){ $right='上游断·'+$right; if($dot -eq $C.green){ $dot=$C.orange; $fill=$C.orange }; $warnLock=$true }  # 判死线路不许被时限归一化刷回绿
         if($t.id -eq 'scnet-tokenplan' -and $keyMap.ContainsKey('scnet-tokenplan') -and $keyMap['scnet-tokenplan'].auth -ne 'ok'){
           $right='key异常'; $dot=$C.red; $fill=$C.red
         }
@@ -858,7 +871,7 @@ function Build-Rows{
         else{
           $lkN = $t.id
           if($lineMap.ContainsKey($lkN) -and -not $lineMap[$lkN].ok){
-            $right='探活失败'; $dot=$C.orange; $fill=$C.orange
+            $right='探活失败'; $dot=$C.orange; $fill=$C.orange; $warnLock=$true   # 同上: 判死优先于时限
           }
         }
       }
