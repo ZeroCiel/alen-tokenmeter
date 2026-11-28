@@ -64,6 +64,20 @@ function Invoke-ModelSync {
   }
 }
 
+# ===== ZCode 退出后自动补应用（有挂起标记才动手，不白跑探活）=====
+function Invoke-ZcodePendingRetry {
+  $pend = Join-Path $TOKDIR 'zcode-pending.json'
+  if(-not (Test-Path $pend)){ return }
+  $py = Join-Path $base 'select_model.py'
+  if(-not (Test-Path $py)){ return }
+  try{
+    Start-Process -FilePath 'python' -ArgumentList @($py, '--zcode-only', '--quiet') -WindowStyle Hidden | Out-Null
+    Write-Log 'zcode-pending retry started (background)'
+  }catch{
+    Write-Log ('zcode-pending retry failed: ' + $_.Exception.Message)
+  }
+}
+
 # ===== 百智云每日领积分（配合额度条的控件 + 每日自动）=====
 function Start-BaizhiDailyBackground {
   $ps = Join-Path $base 'baizhi_daily.ps1'
@@ -1192,7 +1206,7 @@ $script:expTimer.Start()
 # 每 30 分钟检查一次；脚本内部按日期去重，当天成功领过会直接跳过
 $script:bzTimer = New-Object System.Windows.Forms.Timer
 $script:bzTimer.Interval = 1800000
-$script:bzTimer.Add_Tick({ Start-BaizhiDailyBackground; [void](Build-Rows) })
+$script:bzTimer.Add_Tick({ Start-BaizhiDailyBackground; Invoke-ZcodePendingRetry; [void](Build-Rows) })
 $script:bzTimer.Start()
 
 # 每 2 小时把额度条线路状态同步进 opencode.json（导入可用/删除不可用），启动时先跑一次

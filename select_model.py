@@ -411,6 +411,28 @@ def apply_hermes(best, results):
     results["hermes"] = {"ok": True, "provider": provider, "model": model}
 
 
+P_ZCODE_PENDING = os.path.join(TOKDIR, "zcode-pending.json")
+
+
+def mark_zcode_pending(best, zid):
+    """ZCode 在跑导致写不进 -> 留挂起标记, 由额度条定时器择机补应用。"""
+    try:
+        write_json(P_ZCODE_PENDING, {
+            "at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+            "line": best.get("line"), "model": best.get("model"), "zcode_provider": zid,
+        })
+    except Exception:
+        pass
+
+
+def clear_zcode_pending():
+    try:
+        if os.path.isfile(P_ZCODE_PENDING):
+            os.remove(P_ZCODE_PENDING)
+    except Exception:
+        pass
+
+
 def zcode_running():
     try:
         import subprocess
@@ -426,12 +448,14 @@ def apply_zcode(best, results):
     if not os.path.isfile(p):
         results["zcode"] = {"ok": False, "why": "配置文件不存在: " + p}
         return
+    zid = best.get("zcode_provider")
     if zcode_running():
         results["zcode"] = {"ok": False, "why": "ZCode 正在运行，内存态会在退出时覆盖配置；需先退出再重选"}
+        mark_zcode_pending(best, zid)
         return
-    zid = best["zcode_provider"]
     if not zid:
         results["zcode"] = {"ok": False, "why": "无对应 ZCode providerId"}
+        clear_zcode_pending()
         return
     d = jload(p, {}) or {}
     cfg = d.get("config") or {}
@@ -446,6 +470,7 @@ def apply_zcode(best, results):
         d["config"] = cfg
         write_json(p, d)
     results["zcode"] = {"ok": True, "provider": zid, "note": "已提到 providerOrder 首位；模型需在 ZCode 界面确认"}
+    clear_zcode_pending()
 
 
 def main():
@@ -454,7 +479,25 @@ def main():
     ap.add_argument("--dry", action="store_true", help="只显示选择结果")
     ap.add_argument("--quiet", action="store_true", help="静默（供控件调用）")
     ap.add_argument("--no-live", action="store_true", help="跳过实时探活（只用台账快照）")
+    ap.add_argument("--zcode-only", action="store_true",
+                    help="不探活不重选, 只按 selected-line.json 补写 zcode 端(供额度条定时重试)")
     args = ap.parse_args()
+
+    if args.zcode_only:
+        sel = jload(P_SELECTED, {}) or {}
+        if not sel.get("line"):
+            print(json.dumps({"ok": False, "why": "还没有选中记录"}, ensure_ascii=False, indent=2))
+            return 2
+        best = {"line": sel["line"], "model": sel.get("model"), "tier": sel.get("tier"),
+                "zcode_provider": ZCODE_PROVIDER.get(sel["line"])}
+        res = {}
+        apply_zcode(best, res)
+        z = res.get("zcode") or {}
+        if not args.quiet:
+            print(json.dumps({"ok": bool(z.get("ok")), "zcode": z,
+                              "still_pending": os.path.isfile(P_ZCODE_PENDING)},
+                             ensure_ascii=False, indent=2))
+        return 0 if z.get("ok") else 3
 
     pool, rejected = candidates()
     dropped_live, checked = [], []
