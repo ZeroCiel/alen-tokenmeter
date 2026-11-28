@@ -32,3 +32,5 @@ bindings/*.bak*
 wechat-notify.json
 wechat-notify-state.json
 wechat-push.log
+gateway-cooldown.json
+gateway.log
