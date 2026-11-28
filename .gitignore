@@ -27,3 +27,8 @@ provider_registry.json
 *.bak*
 *.bak-*
 bindings/*.bak*
+
+# 微信推送凭证与去重状态：绝不入库
+wechat-notify.json
+wechat-notify-state.json
+wechat-push.log

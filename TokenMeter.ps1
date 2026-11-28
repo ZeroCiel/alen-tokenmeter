@@ -64,6 +64,19 @@ function Invoke-ModelSync {
   }
 }
 
+# ===== 微信告警推送（未配凭证时 wechat_push.py 自行静默跳过）=====
+function Invoke-WechatAlert {
+  $py = Join-Path $base 'wechat_push.py'
+  if(-not (Test-Path $py)){ return }
+  $cfg = Join-Path $base 'wechat-notify.json'
+  if(-not (Test-Path $cfg)){ return }
+  try{
+    Start-Process -FilePath 'python' -ArgumentList @($py, '--quiet') -WindowStyle Hidden | Out-Null
+  }catch{
+    Write-Log ('wechat-alert failed: ' + $_.Exception.Message)
+  }
+}
+
 # ===== ZCode 退出后自动补应用（有挂起标记才动手，不白跑探活）=====
 function Invoke-ZcodePendingRetry {
   $pend = Join-Path $TOKDIR 'zcode-pending.json'
@@ -1219,7 +1232,7 @@ $script:expTimer.Start()
 # 每 30 分钟检查一次；脚本内部按日期去重，当天成功领过会直接跳过
 $script:bzTimer = New-Object System.Windows.Forms.Timer
 $script:bzTimer.Interval = 1800000
-$script:bzTimer.Add_Tick({ Start-BaizhiDailyBackground; Invoke-ZcodePendingRetry; [void](Build-Rows) })
+$script:bzTimer.Add_Tick({ Start-BaizhiDailyBackground; Invoke-ZcodePendingRetry; Invoke-WechatAlert; [void](Build-Rows) })
 $script:bzTimer.Start()
 
 # 每 2 小时把额度条线路状态同步进 opencode.json（导入可用/删除不可用），启动时先跑一次
@@ -1228,6 +1241,7 @@ $script:syncTimer.Interval = 7200000
 $script:syncTimer.Add_Tick({ Invoke-ModelSync })
 $script:syncTimer.Start()
 Invoke-ModelSync
+Invoke-WechatAlert
 
 $rows = Build-Rows
 Write-Log ('shown rows=' + $rows)
