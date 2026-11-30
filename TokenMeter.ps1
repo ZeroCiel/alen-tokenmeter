@@ -466,7 +466,8 @@ $script:skinMeta = @{}
 #       可用率来自 tokens\probe-history.jsonl(探活轮次持久化)聚合; 星图动态后台异步拉 8770/tasks
 $script:SBW          = 300
 $script:SBH          = 620      # [2026-11-30 整合令] 侧边栏展开为完整工作台时窗体目标高（底部锚定，上长）
-$script:drawerOpen    = $false   # 重启默认收起
+$script:wbBottomY    = 700      # [2026-11-30 整合令] 工作台内容底（AutoScroll 高度，Update-DrawerRows 刷新）
+$script:drawerOpen    = $false   # 重启默认收起（[SCREENSHOT] 已改回）
 $script:drawerAnim    = @{ on=$false; opening=$true; p=0 }
 $script:drawerRounded = $false
 $script:drawerRowCtl  = @()
@@ -479,11 +480,193 @@ $script:probeHistMtime = [DateTime]::MinValue
 $script:probeHistPruneDay = ''
 $script:probeStats = @{ per24 = @{}; overall24 = @{ ok = 0; total = 0 }; spanH = 0.0; d30ok = 0; d30total = 0 }
 
+# =====================================================================
+# [2026-11-30 整合令] 工作台并入侧边栏：任务池/指派/收集器（自 AirSoraPanel.ps1 + WechatCollector.ps1 并入）
+# 数据源沿用 AirSoraPanel 同口径：GET 8770/tasks（8s 超时）+ rotate_state/rotate_runner.log 本地读
+# + ~/.fish-gateway/wechat-collect-state.json（收集器状态）。8770 服务 / fish-gateway 一律不动。
+# =====================================================================
+$script:tpUrl   = 'http://127.0.0.1:8770'
+$script:kbIndex = 'D:\Backup\Documents\deepseek-harness\knowledge\index.md'   # ALEN 知识库入口
+$script:wcStateFile = Join-Path $env:USERPROFILE '.fish-gateway\wechat-collect-state.json'
+$script:wcRunPs1 = Join-Path $base 'wechat_collect_run.ps1'
+$script:wcBusy   = $false        # 收集工人是否在跑（防重入）
+$script:wcStatus = @{ last='—'; next='—' }
+
+# ---- 8770 在线点 ----
+function Test-TpOnline {
+  try{
+    $req = [System.Net.HttpWebRequest]::Create($script:tpUrl + '/ping')
+    $req.Method='GET'; $req.Timeout=2500; $req.ReadWriteTimeout=2500; $req.Proxy=$null
+    $resp = $req.GetResponse(); $resp.Close(); return $true
+  }catch{ return $false }
+}
+
+# ---- GET /tasks（同 AirSoraPanel 口径；8s 超时，读取异常返回 $null）----
+function Get-TpTasks {
+  try{
+    $req = [System.Net.HttpWebRequest]::Create($script:tpUrl + '/tasks')
+    $req.Method='GET'; $req.Timeout=8000; $req.ReadWriteTimeout=8000; $req.Proxy=$null
+    $resp = $req.GetResponse()
+    try{
+      $ms = New-Object System.IO.MemoryStream
+      $resp.GetResponseStream().CopyTo($ms)
+      $json = [System.Text.Encoding]::UTF8.GetString($ms.ToArray())
+      return (ConvertFrom-Json $json)
+    }finally{ $resp.Close() }
+  }catch{ return $null }
+}
+
+# ---- 指派：POST /outbox {agent,text,kind:'task',title:前20字} ----
+function Send-TpAssign([string]$agent,[string]$body){
+  $title = ([string]$body) -replace "\r?\n",' '
+  if($title.Length -gt 20){ $title = $title.Substring(0,20) }
+  $payload = ConvertTo-Json @{ agent=$agent; text=$body; kind='task'; title=$title } -Compress
+  $bytes = [System.Text.Encoding]::UTF8.GetBytes($payload)
+  $req = [System.Net.HttpWebRequest]::Create($script:tpUrl + '/outbox')
+  $req.Method='POST'; $req.Timeout=8000; $req.ReadWriteTimeout=8000; $req.Proxy=$null
+  $req.ContentType='application/json; charset=utf-8'
+  $req.ContentLength=$bytes.Length
+  $rs = $req.GetRequestStream()
+  try{ $rs.Write($bytes,0,$bytes.Length) }finally{ $rs.Close() }
+  $resp = $req.GetResponse()
+  try{
+    $ms = New-Object System.IO.MemoryStream
+    $resp.GetResponseStream().CopyTo($ms)
+    return (ConvertFrom-Json ([System.Text.Encoding]::UTF8.GetString($ms.ToArray())))
+  }finally{ $resp.Close() }
+}
+
+# ---- @解析：'@名 内容' → 覆盖指派目标（自 AirSoraPanel.ps1 原样并入）----
+function Resolve-AtAssign([string]$text,[string]$fallback){
+  $t = ([string]$text).Trim()
+  if($t.StartsWith('@')){
+    $rest = $t.Substring(1)
+    if($rest.StartsWith('dsh桌面')){ return @{agent='dsh桌面'; text=$rest.Substring(5).Trim(); matched=$true} }
+    if($rest.StartsWith('opencode')){ return @{agent='opencode'; text=$rest.Substring(8).Trim(); matched=$true} }
+    if($rest.StartsWith('zcode')){ return @{agent='zcode'; text=$rest.Substring(5).Trim(); matched=$true} }
+    if($rest.StartsWith('子代理')){ return @{agent='子代理'; text=$rest.Substring(3).Trim(); matched=$true} }
+    if($rest.StartsWith('任意')){ return @{agent='*'; text=$rest.Substring(2).Trim(); matched=$true} }
+    if($rest.StartsWith('*')){ return @{agent='*'; text=$rest.Substring(1).Trim(); matched=$true} }
+    $parts = $rest -split '\s+',2
+    if($parts[0]){ return @{agent=$parts[0]; text=$(if($parts.Count -gt 1){ $parts[1].Trim() } else { '' }); matched=$true} }
+  }
+  return @{agent=$fallback; text=$t; matched=$false}
+}
+
+# ---- 状态条数据源：定时派单轮转器（rotate_state.json / rotate_runner.log，自 AirSoraPanel 并入）----
+$AGENTS_DIR = 'D:\exclusive-for-hermes-master\agents'
+$ROT_LOG  = Join-Path $AGENTS_DIR 'rotate_runner.log'
+$ROT_STATE= Join-Path $AGENTS_DIR 'rotate_state.json'
+
+function Get-RotateStatus {
+  $r = @{ sched='离线'; schedLevel=2; check='—'; checkLevel=0 }
+  try{
+    $procs = @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*rotate_runner.py*' -and $_.Name -like 'python*' })
+    $running = ($procs.Count -gt 0)
+    if(-not $running){ $r.sched = '离线'; $r.schedLevel = 2 }
+    else{
+      $r.sched = '运行中'; $r.schedLevel = 0
+      $st = $null
+      try{ if(Test-Path $ROT_STATE){ $st = Get-Content $ROT_STATE -Raw -Encoding UTF8 | ConvertFrom-Json } }catch{}
+      if($st -and $st.executor_stats){
+        $nowMs = [int64]([DateTimeOffset]::Now.ToUnixTimeMilliseconds())
+        $maxLeft = [int64]0
+        foreach($p in $st.executor_stats.PSObject.Properties){
+          try{
+            $cu = [int64]$p.Value.cooldown_until
+            if($cu -gt $nowMs){ $left = [int64](($cu - $nowMs)/60000) + 1; if($left -gt $maxLeft){ $maxLeft = $left } }
+          }catch{}
+        }
+        if($maxLeft -gt 0){ $r.sched = ('冷却' + $maxLeft + 'm'); $r.schedLevel = 1 }
+      }
+    }
+  }catch{ $r.sched = '离线'; $r.schedLevel = 2 }
+  try{
+    if(Test-Path $ROT_LOG){
+      $lines = @(Get-Content $ROT_LOG -Tail 6 -Encoding UTF8 | Where-Object { $_ -match '^\[' })
+      if($lines.Count -gt 0){
+        $last = [string]$lines[-1]
+        $stale = $false
+        if($last -match '^\[([0-9:\- ]+)\]'){ try{ if(([DateTime]::Parse($Matches[1]) -lt ([DateTime]::Now.AddMinutes(-10)))){ $stale = $true } }catch{} }
+        if($stale){ $r.check = '停滞'; $r.checkLevel = 1 }
+        elseif($last -match '断网'){ $r.check = '断网'; $r.checkLevel = 2 }
+        elseif($last -match '连不上'){ $r.check = '连接异常'; $r.checkLevel = 1 }
+        elseif($last -match '轮到|试派'){ $r.check = '派单中'; $r.checkLevel = 0 }
+        elseif($last -match '在线'){ $r.check = '在线'; $r.checkLevel = 0 }
+        else{ $r.check = '—'; $r.checkLevel = 0 }
+      }else{ $r.check = '无日志'; $r.checkLevel = 1 }
+    }else{ $r.check = '无日志'; $r.checkLevel = 1 }
+  }catch{ $r.check = '—'; $r.checkLevel = 0 }
+  return $r
+}
+
+# ---- 收集器状态行数据源：读 ~/.fish-gateway/wechat-collect-state.json ----
+# 上次 = last_run；下次 = 距「≥5天 + 03:00-05:00」下一次窗口的天数。
+function Get-WechatCollectStatus {
+  $last = '—'; $next = '—'
+  try{
+    $st = $null
+    if(Test-Path $script:wcStateFile){ $st = Get-Content -Raw $script:wcStateFile -Encoding UTF8 | ConvertFrom-Json }
+    if($st -and $st.last_run){ $last = [string]$st.last_run }
+  }catch{}
+  # 下次：若上次未跑 → 当日；否则距上次 >=5 天即达窗（03:00-05:00 由排程判定）
+  try{
+    $lastDt = $null
+    if($last -and $last -ne '—'){ try{ $lastDt = [datetime]::ParseExact([string]$last, 'yyyy-MM-dd HH:mm:ss', $null) }catch{} }
+    if($null -eq $lastDt){ $next = '今日' }
+    else{
+      $el = ((Get-Date) - $lastDt).TotalDays
+      if($el -ge 5){ $next = '今日' }
+      else{ $next = ('{0}天' -f ([int][Math]::Ceiling(5 - $el))) }
+    }
+  }catch{ $next = '—' }
+  $script:wcStatus = @{ last=$last; next=$next }
+  return $script:wcStatus
+}
+
+# ---- 收集器排程判定（自 WechatCollector.ps1 Should-Run 并入主条）----
+# 条件: 距上次>=5天 且 03:00-05:00；主条收起也照跑（后台定时器，不依赖侧边栏可见）
+function Should-Run-Wechat {
+  $hr = (Get-Date).Hour
+  if($hr -lt 3 -or $hr -ge 5){ return $false }
+  $st = $null
+  try{ if(Test-Path $script:wcStateFile){ $st = Get-Content -Raw $script:wcStateFile -Encoding UTF8 | ConvertFrom-Json } }catch{}
+  if(-not $st -or -not $st.last_run){ return $true }
+  try{
+    $last = [datetime]::ParseExact([string]$st.last_run, 'yyyy-MM-dd HH:mm:ss', $null)
+    return ((Get-Date) - $last).TotalDays -ge 5
+  }catch{ return $true }
+}
+
+# ---- 后台拉起一次性收集工人（隐藏、无窗；主条不阻塞）----
+function Start-WechatCollectRun {
+  if($script:wcBusy){ return }
+  if(-not (Test-Path $script:wcRunPs1)){ Write-Log 'wechat_collect_run.ps1 missing'; return }
+  $script:wcBusy = $true
+  try{
+    Start-Process -FilePath 'powershell' -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File',$script:wcRunPs1) -WindowStyle Hidden | Out-Null
+    Write-Log 'wechat collect run started (background)'
+    # 收集完成后由 wcRefresh 定时器重读状态行；这里约 20s 后解忙（工人跑完或长时间失败）
+    $script:wcBusy = $false
+  }catch{
+    $script:wcBusy = $false
+    Write-Log ('wechat collect run failed: ' + $_.Exception.Message)
+  }
+}
+
+# 主条后台收集定时器：每 60s 检查一次排程（主条收起也照跑）。在 Set-SidebarGeometry 里 Start。
+$script:wcTimer = New-Object System.Windows.Forms.Timer
+$script:wcTimer.Interval = 60000
+$script:wcTimer.Add_Tick({
+  try{ if(Should-Run-Wechat){ Start-WechatCollectRun } }catch{}
+})
+
 # 侧边栏容器: 收起时 0 宽且隐藏; 展开时占窗体左侧 0..SBW 全高（背景与主条同 $C.bg 调色）
 $drawer = New-Object System.Windows.Forms.Panel
 $drawer.Location = New-Object Drawing.Point(0, 0)
 $drawer.Size = New-Object Drawing.Size(0, 240)
 $drawer.BackColor = $C.bg
+$drawer.AutoScroll = $true        # [2026-11-30 整合令] 工作台纵向可滚动（内容超高时）
 $drawer.Visible = $false
 $f.Controls.Add($drawer)
 
@@ -515,7 +698,7 @@ $drawerSum = New-Object System.Windows.Forms.Label
 $drawerSum.Text='额度 … · 30天平均 …'
 $drawerSum.AutoSize=$false
 $drawerSum.Size=New-Object Drawing.Size(284,20)
-$drawerSum.Location=New-Object Drawing.Point(8,76)
+$drawerSum.Location=New-Object Drawing.Point(8,464)   # [2026-11-30 整合令] 汇总/星图/异常下移到底部工作台下方
 $drawerSum.ForeColor=$C.txt
 $drawerSum.Font=New-Object Drawing.Font('Microsoft YaHei UI',8.25,[Drawing.FontStyle]::Bold)
 $drawerSum.TextAlign='MiddleLeft'
@@ -550,13 +733,310 @@ $drawerStat = New-Object System.Windows.Forms.Label
 $drawerStat.Text='星图动态: 待展开拉取'
 $drawerStat.AutoSize=$false
 $drawerStat.Size=New-Object Drawing.Size(284,20)
-$drawerStat.Location=New-Object Drawing.Point(8,98)
+$drawerStat.Location=New-Object Drawing.Point(8,486)   # [2026-11-30 整合令] 下移到工作台下方
 $drawerStat.ForeColor=$C.dim
 $drawerStat.Font=New-Object Drawing.Font('Microsoft YaHei UI',8.25)
 $drawerStat.TextAlign='MiddleLeft'
 $drawerStat.AutoEllipsis=$true
 $drawerStat.BackColor=[Drawing.Color]::Transparent
 $drawer.Controls.Add($drawerStat)
+
+# =====================================================================
+# [2026-11-30 整合令] 工作台区：任务池状态条 + 📚知识库 + 收集器状态 + 任务列表 + 指派（自 AirSoraPanel 并入）
+# =====================================================================
+
+# ---- 任务池状态条（⏱ 派单 · 检查 · 📋 N单待派X完成Y）+ 📚知识库按钮 ----
+$drawerSt = New-Object System.Windows.Forms.Label
+$drawerSt.Text='⏱ 派单:… · 检查:… · 📋 任务池: …'
+$drawerSt.AutoSize=$false
+$drawerSt.Size=New-Object Drawing.Size(222,20)
+$drawerSt.Location=New-Object Drawing.Point(8,74)
+$drawerSt.ForeColor=$C.txt
+$drawerSt.Font=New-Object Drawing.Font('Microsoft YaHei UI',8,[Drawing.FontStyle]::Bold)
+$drawerSt.TextAlign='MiddleLeft'
+$drawerSt.AutoEllipsis=$true
+$drawerSt.BackColor=[Drawing.Color]::Transparent
+$drawer.Controls.Add($drawerSt)
+
+$drawerKb = New-Object System.Windows.Forms.Button
+$drawerKb.Text='📚知识库'
+$drawerKb.Size=New-Object Drawing.Size(58,20)
+$drawerKb.Location=New-Object Drawing.Point(234,74)
+$drawerKb.FlatStyle='Flat'; $drawerKb.FlatAppearance.BorderSize=1
+$drawerKb.FlatAppearance.BorderColor=[Drawing.Color]::FromArgb(120,170,220)
+$drawerKb.BackColor=[Drawing.Color]::FromArgb(46,50,58)
+$drawerKb.ForeColor=[Drawing.Color]::FromArgb(124,156,255)
+$drawerKb.Font=New-Object Drawing.Font('Microsoft YaHei UI',7.5)
+$drawerKb.Cursor='Hand'
+$drawerKb.Tag=[Drawing.Color]::FromArgb(46,50,58)
+$drawerKb.Add_MouseEnter({ try{ $s.BackColor = [System.Drawing.ControlPaint]::Light([Drawing.Color]$s.Tag, 0.3) }catch{} })
+$drawerKb.Add_MouseLeave({ try{ $s.BackColor = [Drawing.Color]$s.Tag }catch{} })
+$drawerKb.Add_Click({
+  try{ Start-Process $script:kbIndex; Write-Log 'drawer: kb index opened' }catch{ Write-Log ('drawer: kb open failed: ' + $_.Exception.Message) }
+})
+$tipTip.SetToolTip($drawerKb,'打开 ALEN 知识库入口 index.md')
+$drawer.Controls.Add($drawerKb)
+
+# ---- 收集器状态行（📬 微信收集: 上次 · 下次）+ ⟳收集 强制跑按钮 ----
+$drawerWc = New-Object System.Windows.Forms.Label
+$drawerWc.Text='📬 微信收集: 上次 — · 下次 —'
+$drawerWc.AutoSize=$false
+$drawerWc.Size=New-Object Drawing.Size(200,20)
+$drawerWc.Location=New-Object Drawing.Point(8,98)
+$drawerWc.ForeColor=$C.dim
+$drawerWc.Font=New-Object Drawing.Font('Microsoft YaHei UI',8)
+$drawerWc.TextAlign='MiddleLeft'
+$drawerWc.AutoEllipsis=$true
+$drawerWc.BackColor=[Drawing.Color]::Transparent
+$drawer.Controls.Add($drawerWc)
+
+$drawerWcBtn = New-Object System.Windows.Forms.Button
+$drawerWcBtn.Text='⟳收集'
+$drawerWcBtn.Size=New-Object Drawing.Size(52,20)
+$drawerWcBtn.Location=New-Object Drawing.Point(240,98)
+$drawerWcBtn.FlatStyle='Flat'; $drawerWcBtn.FlatAppearance.BorderSize=1
+$drawerWcBtn.FlatAppearance.BorderColor=[Drawing.Color]::FromArgb(120,170,220)
+$drawerWcBtn.BackColor=[Drawing.Color]::FromArgb(46,50,58)
+$drawerWcBtn.ForeColor=[Drawing.Color]::FromArgb(124,156,255)
+$drawerWcBtn.Font=New-Object Drawing.Font('Microsoft YaHei UI',7.5)
+$drawerWcBtn.Cursor='Hand'
+$drawerWcBtn.Tag=[Drawing.Color]::FromArgb(46,50,58)
+$drawerWcBtn.Add_MouseEnter({ try{ $s.BackColor = [System.Drawing.ControlPaint]::Light([Drawing.Color]$s.Tag, 0.3) }catch{} })
+$drawerWcBtn.Add_MouseLeave({ try{ $s.BackColor = [Drawing.Color]$s.Tag }catch{} })
+$drawerWcBtn.Add_Click({ Start-WechatCollectRun })
+$tipTip.SetToolTip($drawerWcBtn,'强制跑一次微信收集（后台工人，不阻塞主条）')
+$drawer.Controls.Add($drawerWcBtn)
+
+# ---- 任务列表 cap + OwnerDraw ListBox（● status 色点 + title + agent 标签；★Sora 置顶；10s 自刷）----
+$drawerTaskCap = New-Object System.Windows.Forms.Label
+$drawerTaskCap.Text='任务列表 · 10s自刷'
+$drawerTaskCap.AutoSize=$false
+$drawerTaskCap.Size=New-Object Drawing.Size(284,16)
+$drawerTaskCap.Location=New-Object Drawing.Point(8,122)
+$drawerTaskCap.ForeColor=[Drawing.Color]::FromArgb(120,160,255)
+$drawerTaskCap.Font=New-Object Drawing.Font('Microsoft YaHei UI',7.5,[Drawing.FontStyle]::Bold)
+$drawerTaskCap.BackColor=[Drawing.Color]::Transparent
+$drawer.Controls.Add($drawerTaskCap)
+
+# status → 色点颜色（pending=橙 claimed=蓝 done=绿 deleted=灰）
+function Get-WbStatusColor([string]$st){
+  switch($st){
+    'pending' { return [Drawing.Color]::FromArgb(232,146,60) }
+    'claimed' { return [Drawing.Color]::FromArgb(62,120,216) }
+    'done'    { return [Drawing.Color]::FromArgb(42,161,96) }
+    'deleted' { return [Drawing.Color]::FromArgb(150,156,164) }
+    default   { return [Drawing.Color]::FromArgb(150,156,164) }
+  }
+}
+function Get-WbTitle([object]$t){
+  try{
+    $s = [string]$t.title
+    if(-not $s){ $s = [string]$t.text }
+    if($s.Length -gt 22){ $s = $s.Substring(0,22) }
+    return ($s -replace "\r?\n",' ')
+  }catch{ return '—' }
+}
+
+$script:wbRows = @()     # 排序后的任务数组
+$script:wbSel   = $null  # 当前选中任务
+$wbFontRow = New-Object Drawing.Font('Microsoft YaHei UI',8.25)
+$wbFontAg  = New-Object Drawing.Font('Microsoft YaHei UI',7.5)
+
+$wbList = New-Object System.Windows.Forms.ListBox
+$wbList.Location=New-Object Drawing.Point(8,138)
+$wbList.Size=New-Object Drawing.Size(284,150)
+$wbList.BorderStyle='None'
+$wbList.DrawMode='OwnerDrawFixed'
+$wbList.ItemHeight=20
+$wbList.IntegralHeight=$false
+$wbList.BackColor=[Drawing.Color]::FromArgb(30,33,39)
+$wbList.Font=$wbFontRow
+$wbList.HorizontalScrollbar=$false
+$drawer.Controls.Add($wbList)
+
+$wbList.Add_DrawItem({
+  param($s,$e)
+  try{
+    if($e.Index -lt 0 -or $e.Index -ge $script:wbRows.Count){ return }
+    $t = $script:wbRows[$e.Index]
+    $g = $e.Graphics
+    $g.SmoothingMode = [Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $b = $e.Bounds
+    $sel = (($e.State -band [System.Windows.Forms.DrawItemState]::Selected) -ne 0)
+    $bgCol = [Drawing.Color]::FromArgb(30,33,39)
+    if($sel){ $bgCol = [Drawing.Color]::FromArgb(52,58,66) }
+    $g.FillRectangle((New-Object Drawing.SolidBrush($bgCol)),$b)
+    $g.FillEllipse((New-Object Drawing.SolidBrush((Get-WbStatusColor ([string]$t.status)))),($b.X+4),($b.Y+[int](($b.Height-9)/2)),9,9)
+    $txt = Get-WbTitle $t
+    if(([string]$t.title) -match 'sora'){ $txt = '★' + $txt }
+    $rfT = New-Object Drawing.RectangleF(($b.X+18),($b.Y+1),($b.Width-18-50),($b.Height-2))
+    $g.DrawString($txt,$wbFontRow,(New-Object Drawing.SolidBrush([Drawing.Color]::FromArgb(232,232,232))),$rfT)
+    $ag = '[' + [string]$t.agent + ']'
+    $sf = New-Object Drawing.StringFormat
+    $sf.Alignment='Far'; $sf.FormatFlags='NoWrap'; $sf.Trimming='EllipsisCharacter'
+    $g.DrawString($ag,$wbFontAg,(New-Object Drawing.SolidBrush([Drawing.Color]::FromArgb(154,160,168))),(New-Object Drawing.RectangleF(($b.X+2),($b.Y+2),($b.Width-24),($b.Height-2))),$sf)
+  }catch{}
+})
+
+# 点一行 = 任务题进回复框前缀
+$wbList.Add_SelectedIndexChanged({
+  try{
+    $i = $wbList.SelectedIndex
+    if($i -lt 0 -or $i -ge $script:wbRows.Count){ return }
+    $t = $script:wbRows[$i]
+    $script:wbSel = $t
+    $t18 = Get-WbTitle $t
+    $body = $wbReply.Text -replace '^\[[^\]]*\]\s*',''
+    $wbReply.Text = ('[' + $t18 + '] ' + $body)
+    $wbReply.SelectionStart = $wbReply.Text.Length
+    $wbReply.ScrollToCaret()
+  }catch{}
+})
+
+# ---- 指派给 cap + agent 按钮（opencode/zcode/dsh桌面/子代理/任意*）----
+$wbAgCap = New-Object System.Windows.Forms.Label
+$wbAgCap.Text='指派给:'
+$wbAgCap.AutoSize=$false
+$wbAgCap.Size=New-Object Drawing.Size(284,14)
+$wbAgCap.Location=New-Object Drawing.Point(8,290)
+$wbAgCap.ForeColor=$C.dim
+$wbAgCap.Font=New-Object Drawing.Font('Microsoft YaHei UI',7.5,[Drawing.FontStyle]::Bold)
+$wbAgCap.BackColor=[Drawing.Color]::Transparent
+$drawer.Controls.Add($wbAgCap)
+
+$script:wbAssign = '*'
+$script:wbAgBtns = @()
+function Add-WbAgentBtn([string]$disp,[string]$val,[int]$x,[int]$y,[int]$w){
+  $b = New-Object System.Windows.Forms.Button
+  $b.Text=$disp; $b.Tag=$val
+  $b.Size=New-Object Drawing.Size($w,26); $b.Location=New-Object Drawing.Point($x,$y)
+  $b.FlatStyle='Flat'; $b.FlatAppearance.BorderColor=[Drawing.Color]::FromArgb(120,170,220); $b.FlatAppearance.BorderSize=1
+  $b.BackColor=[Drawing.Color]::FromArgb(46,50,58); $b.ForeColor=[Drawing.Color]::FromArgb(232,232,232)
+  $b.Font=New-Object Drawing.Font('Microsoft YaHei UI',7.5); $b.Cursor='Hand'
+  $b.Tag2=$val
+  $b.Add_Click({ try{ $script:wbAssign = [string]$this.Tag2; Style-WbAgentButtons }catch{} })
+  $drawer.Controls.Add($b)
+  $script:wbAgBtns += $b
+}
+function Style-WbAgentButtons {
+  foreach($b in $script:wbAgBtns){
+    try{
+      if([string]$b.Tag2 -eq $script:wbAssign){ $b.BackColor=[Drawing.Color]::FromArgb(52,80,120); $b.ForeColor=[Drawing.Color]::FromArgb(124,156,255) }
+      else{ $b.BackColor=[Drawing.Color]::FromArgb(46,50,58); $b.ForeColor=[Drawing.Color]::FromArgb(232,232,232) }
+    }catch{}
+  }
+}
+Add-WbAgentBtn 'opencode' 'opencode' 8  306 70
+Add-WbAgentBtn 'zcode'    'zcode'    82 306 52
+Add-WbAgentBtn 'dsh桌面'   'dsh桌面'  138 306 64
+Add-WbAgentBtn '子代理'    '子代理'   8  336 70
+Add-WbAgentBtn '任意*'     '*'       82 336 70
+Style-WbAgentButtons
+
+# ---- 回复框 + 指派→ 按钮 ----
+$wbReply = New-Object System.Windows.Forms.TextBox
+$wbReply.Multiline=$true
+$wbReply.ScrollBars='Vertical'
+$wbReply.BorderStyle='None'
+$wbReply.BackColor=[Drawing.Color]::FromArgb(30,33,39)
+$wbReply.ForeColor=[Drawing.Color]::FromArgb(232,232,232)
+$wbReply.Font=New-Object Drawing.Font('Microsoft YaHei UI',8)
+$wbReply.Location=New-Object Drawing.Point(8,366)
+$wbReply.Size=New-Object Drawing.Size(284,60)
+$drawer.Controls.Add($wbReply)
+
+$wbSend = New-Object System.Windows.Forms.Button
+$wbSend.Text='指派 →'
+$wbSend.Size=New-Object Drawing.Size(284,30)
+$wbSend.Location=New-Object Drawing.Point(8,430)
+$wbSend.FlatStyle='Flat'; $wbSend.FlatAppearance.BorderColor=[Drawing.Color]::FromArgb(120,170,220); $wbSend.FlatAppearance.BorderSize=1
+$wbSend.BackColor=[Drawing.Color]::FromArgb(52,58,66); $wbSend.ForeColor=[Drawing.Color]::FromArgb(124,156,255)
+$wbSend.Font=New-Object Drawing.Font('Microsoft YaHei UI',8.5,[Drawing.FontStyle]::Bold)
+$wbSend.Cursor='Hand'
+$wbSend.Tag=[Drawing.Color]::FromArgb(52,58,66)
+$wbSend.Add_MouseEnter({ try{ $s.BackColor = [System.Drawing.ControlPaint]::Light([Drawing.Color]$s.Tag, 0.3) }catch{} })
+$wbSend.Add_MouseLeave({ try{ $s.BackColor = [Drawing.Color]$s.Tag }catch{} })
+$drawer.Controls.Add($wbSend)
+
+# 指派动作：@解析覆盖目标 → POST /outbox
+$wbSend.Add_Click({
+  try{
+    $raw = $wbReply.Text.Trim()
+    if(-not $raw){ $drawerSt.Text = '✗ 回复内容为空'; $drawerSt.ForeColor=$C.red; return }
+    $res = Resolve-AtAssign $raw $script:wbAssign
+    $body = [string]$res.text
+    if(-not $body){ $drawerSt.Text = '✗ @名后没有内容'; $drawerSt.ForeColor=$C.red; return }
+    $agent = [string]$res.agent
+    if(-not $agent){ $agent='*' }
+    if($agent.Length -gt 40){ $agent = $agent.Substring(0,40) }
+    $drawerSt.ForeColor=$C.txt
+    $drawerSt.Text = ('发送中 → ' + $agent + ' …')
+    $r = Send-TpAssign $agent $body
+    if($r -and $r.ok){
+      $wbReply.Text=''
+      $script:wbSel=$null
+      $drawerSt.Text = ('✓ 已指派 → ' + $agent + '  #' + $r.id)
+      $drawerSt.ForeColor=$C.green
+      Write-Log ('drawer assigned -> ' + $agent + ' id=' + $r.id)
+      Update-DrawerWorkbench   # 成功后立即刷新任务列表
+    }else{
+      $drawerSt.Text = '✗ 指派失败: 服务返回异常'
+      $drawerSt.ForeColor=$C.red
+    }
+  }catch{
+    $drawerSt.Text = ('✗ 指派失败: ' + $_.Exception.Message)
+    $drawerSt.ForeColor=$C.red
+    try{ Write-Log ('drawer assign failed: ' + $_.Exception.Message) }catch{}
+  }
+})
+
+# ---- 工作台刷新：8770 在线点 + 任务列表（★Sora 置顶 → 状态级 → 新任务在前）+ 收集器状态 ----
+function Update-DrawerWorkbench {
+  try{
+    # 收集器状态行（读 state，本地即时）
+    $st = Get-WechatCollectStatus
+    $drawerWc.Text = ('📬 微信收集: 上次 {0} · 下次 {1}' -f $st.last, $st.next)
+    # 任务池状态条 + 任务列表
+    $on = Test-TpOnline
+    if($on){
+      $rot = Get-RotateStatus
+      $data = Get-TpTasks
+      if($data -and $data.ok){
+        $tasks = @($data.tasks)
+        $script:wbRows = @($tasks | Sort-Object -Property `
+          @{Expression={ if(([string]$_.title) -match 'sora'){0}else{1} }}, `
+          @{Expression={ $sr=[string]$_.status; if($sr -eq 'pending'){0}elseif($sr -eq 'claimed'){1}elseif($sr -eq 'done'){2}else{3} }}, `
+          @{Expression={ [long]$_.createdAt };Descending=$true})
+        $p = @($tasks | Where-Object { [string]$_.status -eq 'pending' }).Count
+        $d = @($tasks | Where-Object { [string]$_.status -eq 'done' }).Count
+        $drawerSt.Text = ('⏱ 派单:{0} · 检查:{1} · 📋 {2}单待派{3}完成{4}' -f $rot.sched, $rot.check, $tasks.Count, $p, $d)
+        $drawerSt.ForeColor=$C.txt
+        # 异常整行橙/红
+        $lv = [Math]::Max([int]$rot.schedLevel, [int]$rot.checkLevel)
+        if($lv -ge 2){ $drawerSt.ForeColor=$C.red }
+        elseif($lv -eq 1){ $drawerSt.ForeColor=$C.orange }
+        $wbList.BeginUpdate()
+        $wbList.Items.Clear()
+        foreach($t in $script:wbRows){ [void]$wbList.Items.Add([string]$t.id) }
+        $wbList.EndUpdate()
+        $drawerTaskCap.Text = ('任务列表 · {0} 单 (待派 {1} / 完成 {2}) · 10s自刷' -f $tasks.Count, $p, $d)
+      }else{
+        $drawerSt.Text = '⏱ 任务池: 读取失败'
+        $drawerSt.ForeColor=$C.red
+      }
+    }else{
+      $drawerSt.Text = '⏱ 任务池: 离线 (127.0.0.1:8770)'
+      $drawerSt.ForeColor=$C.red
+    }
+  }catch{
+    try{ Write-Log ('wb refresh failed: ' + $_.Exception.Message) }catch{}
+  }
+}
+
+# ---- 工作台 10s 自刷定时器（仅展开时开启；收集状态行每次刷新都会重读）----
+$script:wbTimer = New-Object System.Windows.Forms.Timer
+$script:wbTimer.Interval = 10000
+$script:wbTimer.Add_Tick({ Update-DrawerWorkbench })
 
 $script:asFetchTimer = New-Object System.Windows.Forms.Timer
 $script:asFetchTimer.Interval = 120
@@ -840,7 +1320,7 @@ function Update-DrawerRows {
   # 注意: 循环变量不能用 $c —— 会因 PowerShell 变量大小写不敏感遮蔽调色板 $C
   foreach($oldRow in @($script:drawerRowCtl)){ try{ $drawer.Controls.Remove($oldRow); $oldRow.Dispose() }catch{} }
   $script:drawerRowCtl = @()
-  $script:drawerRowY = 122
+  $script:drawerRowY = 510   # [2026-11-30 整合令] 异常行清单下移到工作台（汇总464/星图486）之后
   $rl = @($script:recLines)
   $okCnt = @($rl | Where-Object { $_.ok }).Count
   $bad = @($rl | Where-Object { -not $_.ok })
@@ -887,6 +1367,7 @@ function Update-DrawerRows {
       }
     }
   }
+  $script:wbBottomY = [int]($script:drawerRowY + 16)   # [2026-11-30 整合令] 工作台 AutoScroll 内容底（供展开态滚动）
 }
 
 function New-DrawerSectionLabel([string]$txt){
@@ -1006,6 +1487,7 @@ function Toggle-Drawer {
   $script:asFetchTimer.Stop()
   if($script:drawerOpen){
     $script:drawerOpen = $false
+    try{ $script:wbTimer.Stop() }catch{}
     $hdrBtn.Text = '◀ AIR-Sora'
     if($script:sbNoAnim){
       # 无动画直接收起（横向动画抖动兜底路径）
@@ -1034,6 +1516,8 @@ function Toggle-Drawer {
     try{ Update-DrawerRows }catch{ Write-Log ('drawer rows failed: ' + $_.Exception.Message) }
     Start-AirSoraFetch
     Set-HdrBtnAlert
+    try{ Update-DrawerWorkbench }catch{ Write-Log ('wb init failed: ' + $_.Exception.Message) }
+    try{ $script:wbTimer.Start() }catch{}
     if($script:sbNoAnim){
       # 无动画直接展开（抖动兜底路径）
       Set-SidebarGeometry $script:SBW
@@ -1680,12 +2164,17 @@ function Build-Rows{
   $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
   $maxH = [Math]::Max(200, $wa.Height - 80)
   # v2.0: 侧边栏向左展开, 列表不再纵向下移（drawerExtra 已废除）; 窗体高度只由内容决定
-  $f.Height = [int][Math]::Min(($HDR + $contentH + 10), $maxH)
+  # [2026-11-30 整合令] 展开态窗体高度取「内容高 与 工作台高 SBH」的较大者，底部锚定上长
+  if($script:drawerOpen){ $f.Height = [int][Math]::Min([Math]::Max(($HDR + $contentH + 10), $script:SBH), $maxH) }
+  else{ $f.Height = [int][Math]::Min(($HDR + $contentH + 10), $maxH) }
   $list.Size = New-Object Drawing.Size($W, ($f.Height - $HDR))
   $list.AutoScrollMinSize = New-Object Drawing.Size(0, ($contentH + 6))
   if($script:drawerOpen){
     # 展开态: 右缘锚定（fX+fW 恒定）、fY 不变; 主条列本地 X 右移 SBW, 屏幕位置不动
+    $drawer.Visible = $true
+    $f.Width = $W + $script:SBW
     $drawer.Size = New-Object Drawing.Size($script:SBW, $f.Height)
+    $drawer.AutoScrollMinSize = New-Object Drawing.Size(0, ($script:wbBottomY))
     $f.Location = New-Object Drawing.Point(([Math]::Max($wa.Left, ($wa.Right - $W - $script:SBW - 8))), ($wa.Bottom - $f.Height - 8))
     $title.Location  = New-Object Drawing.Point((12 + $script:SBW), 9)
     $sub.Location    = New-Object Drawing.Point(($script:subX + $script:SBW), 11)
@@ -1933,23 +2422,15 @@ Write-Log ('shown rows=' + $rows)
 
 # [2026-11-29 浮动窗退役] ScheduleFloat.ps1 / TaskPoolFloat.ps1 已下线（文件存档为 retired-*.ps1.txt），
 # 活信息合并进 AirSoraPanel.ps1 标题下状态条；提示仅保留主条 ◀AIR-Sora 按钮变色（Set-HdrBtnAlert）
-# AIR-Sora 协作台 · 白云协作窗（独立进程，不抢焦点；单实例互斥名 AIRSORA_PANEL_MUTEX）
-try{
-  $ap = Join-Path $base 'AirSoraPanel.ps1'
-  if(Test-Path $ap){
-    $script:apCreated = $false
-    $apMutex = New-Object Threading.Mutex($false,'AIRSORA_PANEL_MUTEX',[ref]$script:apCreated)
-    if($script:apCreated){
-      Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-STA','-WindowStyle','Minimized','-File',"`"$ap`"" | Out-Null
-      Write-Log 'air-sora panel started'
-    }
-  }
-}catch{ Write-Log ('air-sora panel failed: ' + $_.Exception.Message) }
+# [2026-11-30 整合令] AirSoraPanel.ps1 协作台 / WechatCollector.ps1 收集器 两个独立进程一并退役：
+#   - 协作台功能（任务池状态条/知识库/任务列表/指派）已并入主条侧边栏（见上 Update-DrawerWorkbench）
+#   - 收集器功能（排程+过滤+推送）已并入主条后台收集定时器 + wechat_collect_run.ps1 一次性工人
+#   - 原文件已改名存档 retired-AirSoraPanel.ps1.txt / retired-WechatCollector.ps1.txt（防误启动）
+#   - 因此不再拉起这两个独立进程；对应退出联动 Kill 一并删除。
+# 主条启动即起后台收集定时器（每 60s 按排程检查，收起也照跑）
+try{ $script:wcTimer.Start() }catch{ Write-Log ('wcTimer start failed: ' + $_.Exception.Message) }
 
 [System.Windows.Forms.Application]::Run($f)
 # [2026-11-29 浮动窗退役] 原两段浮动窗退出联动 Kill 已删除（ScheduleFloat/TaskPoolFloat 已下线）
-# 额度条退出时一并关掉 AIR-Sora 协作台
-try{
-  Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*AirSoraPanel.ps1*' -and $_.Name -like 'powershell*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-}catch{}
+# [2026-11-30 整合令] AIR-Sora 协作台退出 Kill 已删除（该独立进程已退役，功能并入主条侧边栏）
 Write-Log 'closed'

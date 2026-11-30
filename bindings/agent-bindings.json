@@ -1,6 +1,20 @@
 {
-  "version": 1,
-  "note": "大肥鱼(微信入口)作为控制器, 给各 Agent 分配模型。免费/限时额度优先; 自动按档位+延迟排序; 额度耗尽切付费兜底。",
+  "version": 2,
+  "note": "大肥鱼(微信入口)作为控制器, 给各 Agent 分配模型。免费/限时额度优先; 自动按档位+延迟排序; 额度耗尽切付费兜底。v2(2026-11-28): 三项整理全绑到额度条——①Agent 模型绑定层(本文件) ②微信大肥鱼派活链 ③任务列表显示/重排。",
+  "bound_to": "TokenMeter 额度条（只读回指 + 顶栏浮层；V3 工作台星图独立版）",
+  "wechat_daji": {
+    "role": "微信→本地派活链",
+    "chain": "微信消息 → 大肥鱼(控制器) → ZCode(custom-moma) → DeepSeek/MoMA → 本地窗口回复 → 派任务给 agent",
+    "no_web_required": true,
+    "fanout": "大肥鱼发一条，多个 Agent(5 个)都能收到",
+    "status": "设计已定；代码未落地（参数待用户给全）"
+  },
+  "task_display": {
+    "where": "额度条顶栏浮层 + 星图两边同源",
+    "source": "%APPDATA%/app/outbox.txt",
+    "redistribute": "python task_redistribute.py（角色映射 + 免费模型优先，17 条 open 重排）",
+    "note": "工作台未开时只出 dry 计划，不盲写；打开后按计划经星图 UI/HTTP 改派"
+  },
   "policy": {
     "prefer_free": true,
     "auto_arrange": true,
