@@ -238,6 +238,13 @@ ACT = {
 }
 
 
+# 用户仍需拍板的确认项(台账里 status=removed 但线索表明可能还有意保留的线)
+# 用途: 挂进侧边栏待复测段, 用户点「丢弃」= 确认不要了, 永久不再问
+CONFIRM_TASKS = {
+    "scnet-tokenplan": "待确认: 是否有意停用(key 仍 200)",
+}
+
+
 def reprobe_tasks():
     """生成待复测任务池: blocked/需代理线 + 3 天内到期线 + 探活失败线; 已丢弃的永不出现。"""
     tk = jload(os.path.join(TOK, "TOKENS.json"), {})
@@ -268,8 +275,13 @@ def reprobe_tasks():
     for k, v in (fl.get("lines") or {}).items():
         if v.get("ok") is False and k not in disc and k not in tasks:
             tasks[k] = "探活失败, 建议复测"
+    for tid, reason in CONFIRM_TASKS.items():
+        if tid not in disc:
+            tasks.setdefault(tid, reason)
     out = []
     for tid, reason in sorted(tasks.items()):
+        if tid in CONFIRM_TASKS:
+            reason = CONFIRM_TASKS[tid]
         ignored_at = state.get(tid, {}).get("ignored_at")
         important = False
         if ignored_at:
