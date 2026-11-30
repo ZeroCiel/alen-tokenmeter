@@ -1,6 +1,9 @@
 ﻿param([switch]$Query,[switch]$Settings)
-# ALEN TokenMeter 额度条 v1.8.1 —— 异常提醒小窗: 探活失败 + opencode 真实回话失败(chat_errors.py) 同窗提醒
-#                            提醒窗贴额度条上方(放不下就贴左侧), 不抢焦点; 确认即收起, 出现新异常再弹
+﻿# ALEN TokenMeter 额度条 v2.0 —— v2.0(2026-11-29): 主条加宽 385px; AIR-Sora 顶部抽屉改「向左展开侧边栏」
+#                            （右缘锚定/横向动画/◀▶换向/按钮 hover; ScheduleFloat/TaskPoolFloat 浮动窗退役,
+#                              活信息并入 AirSoraPanel 状态条; 提示仅保留 ◀AIR-Sora 按钮变色）
+#                            v1.9: AIR-Sora 顶部延伸抽屉(并入主条窗体, 取代独立异常提醒悬浮窗; 数据与主条同源)
+#                                  + 探活历史持久化 probe-history.jsonl(30天/5MB) + 24h可用率列 + 30天平均 + probe-daily.json
 #                            v1.7.4: 长条按「警戒值」归一化(剩余/警戒值 满格, 低于警戒值缩红条)
 #                            v1.7.2: 百智领积分按钮入百智云行; DS 官方行加「充值」入口(platform.deepseek.com/usage)
 # 数据源: tokens\TOKENS.json (台账, 含 model_details) + FREE-LINES-status.json (探活) + TOKEN-STATUS.json (钥匙巡检)
@@ -88,6 +91,18 @@ function Invoke-ZcodePendingRetry {
     Write-Log 'zcode-pending retry started (background)'
   }catch{
     Write-Log ('zcode-pending retry failed: ' + $_.Exception.Message)
+  }
+}
+
+# ===== 本地模型发现 + 额度不足自动换线（5 分钟档; 只读本机, 远程探活仍走 4.5h 巡检）=====
+function Invoke-LocalScan {
+  $py = Join-Path $base 'local_scan.py'
+  if(-not (Test-Path $py)){ return }
+  try{
+    Start-Process -FilePath 'python' -ArgumentList @($py,'--quiet') -WindowStyle Hidden | Out-Null
+    Write-Log 'local-scan started (background)'
+  }catch{
+    Write-Log ('local-scan failed: ' + $_.Exception.Message)
   }
 }
 
@@ -343,7 +358,7 @@ $C = @{
   mrowBrd=[Drawing.Color]::FromArgb(86,94,106)
 }
 
-$W=380; $HDR=40; $ROWH=32; $MODELH=24; $GAP=4
+$W=385; $HDR=40; $ROWH=32; $MODELH=24; $GAP=4   # 2026-11-29: 360→385（用户裁定加长；$ROWW 自动跟随）
 $ROWX=8; $ROWW=$W-20
 
 Invoke-AutoSelect
@@ -360,6 +375,7 @@ $f.Add_Paint({
   $p = New-Object Drawing.Pen([Drawing.Color]::FromArgb(42,47,56))
   $g.DrawRectangle($p, 0, 0, ($s.Width-1), ($s.Height-1))
   [void]$g.DrawLine($p, 0, ($HDR-1), ($s.Width-1), ($HDR-1))
+  if($script:drawerOpen -and ($s.Width -gt ($W + 2))){ [void]$g.DrawLine($p, ($s.Width-$W-1), 0, ($s.Width-$W-1), ($s.Height-1)) }   # v2.0: 侧边栏与主条分隔线
 })
 
 $title = New-Object System.Windows.Forms.Label
@@ -371,7 +387,7 @@ $f.Controls.Add($title)
 
 $sub = New-Object System.Windows.Forms.Label
 $sub.Text='…'; $sub.AutoSize=$false
-$sub.Size=New-Object Drawing.Size(190,20)
+$sub.Size=New-Object Drawing.Size(112,20)   # v1.9: 右侧让位给 AIR-Sora 延伸抽屉触发按钮
 $subX = $W - 202
 $sub.Location=New-Object Drawing.Point($subX,11)
 $sub.ForeColor=$C.dim; $sub.Font=New-Object Drawing.Font('Microsoft YaHei UI',8.25)
@@ -427,9 +443,607 @@ $rebuild.Add_Tick({ $rebuild.Stop(); [void](Build-Rows) })
 
 $script:skinMeta = @{}
 
-# ===== 线路异常提醒小窗（AlertPanel.ps1，贴额度条上方，不抢焦点）=====
-. (Join-Path $base 'AlertPanel.ps1')
-Init-AlertPanel $f
+# ===== AIR-Sora 左侧侧边栏（v2.0 2026-11-29: 顶部顶出抽屉退役, 改为向左展开侧边栏）=====
+# 形态: 展开时窗体向左生长 300px（Location.X 左移、Width 同步增加, 右缘 fX+fW 恒定、fY 不变）;
+#       左侧出现竖向侧边栏 Panel（宽 300、高=主条高）, 主条列（标题/列表）本地 X 同步右移 →
+#       屏幕上主条位置原样不动, 侧边栏从左侧揭出; 收起反向。
+# 动画: Timer 步进 15ms/12px 横向推进; 实测本形态（~90 个子控件全量 re-layout+重绘, 2026-11-29）
+#       实际 tick 间隔被拖慢到 ~150-300ms（300px 要 5-10 秒, 远超 0.38s 预期）→ 按用户裁定
+#       「横向动画抖动就退化成无动画直接开合」: sbNoAnim 默认 true（直接开合）;
+#       要看动画可手动改 $script:sbAnimEnabled = $true（代码路径保留）。
+# 数据: 线路行直接吃 Build-Rows 捕获的 $script:recLines(dot/right 与主条完全一致, 同一口径)
+#       可用率来自 tokens\probe-history.jsonl(探活轮次持久化)聚合; 星图动态后台异步拉 8770/tasks
+$script:SBW          = 300
+$script:drawerOpen    = $false   # 重启默认收起
+$script:drawerAnim    = @{ on=$false; opening=$true; p=0 }
+$script:drawerRounded = $false
+$script:drawerRowCtl  = @()
+$script:drawerRowY    = 122
+$script:sbAnimEnabled = $false   # 横向动画实测卡顿(见上), 默认无动画直接开合; 置 true 可试动画
+$script:sbNoAnim      = -not $script:sbAnimEnabled
+$script:probeHistPath  = Join-Path $TOKDIR 'probe-history.jsonl'
+$script:probeDailyPath = Join-Path $TOKDIR 'probe-daily.json'
+$script:probeHistMtime = [DateTime]::MinValue
+$script:probeHistPruneDay = ''
+$script:probeStats = @{ per24 = @{}; overall24 = @{ ok = 0; total = 0 }; spanH = 0.0; d30ok = 0; d30total = 0 }
+
+# 侧边栏容器: 收起时 0 宽且隐藏; 展开时占窗体左侧 0..SBW 全高（背景与主条同 $C.bg 调色）
+$drawer = New-Object System.Windows.Forms.Panel
+$drawer.Location = New-Object Drawing.Point(0, 0)
+$drawer.Size = New-Object Drawing.Size(0, 240)
+$drawer.BackColor = $C.bg
+$drawer.Visible = $false
+$f.Controls.Add($drawer)
+
+function New-DrawerButton([string]$text,[int]$x,[int]$y,[int]$wd,[int]$ht,$bg,$fg,[bool]$bold,[string]$tip,[scriptblock]$act){
+  $b = New-Object System.Windows.Forms.Button
+  $b.Text=$text; $b.Size=New-Object Drawing.Size($wd,$ht); $b.Location=New-Object Drawing.Point($x,$y)
+  $b.FlatStyle='Flat'; $b.FlatAppearance.BorderSize=0
+  $b.BackColor=$bg; $b.ForeColor=$fg
+  $b.Tag=$bg   # hover 还原基准色
+  if($bold){ $b.Font=New-Object Drawing.Font('Microsoft YaHei UI',8.5,[Drawing.FontStyle]::Bold) }
+  else{ $b.Font=New-Object Drawing.Font('Microsoft YaHei UI',8.25) }
+  $b.Cursor='Hand'
+  # v2.0: hover 增亮（背景色提亮 30%, 移出还原 Tag 基准色）
+  $b.Add_MouseEnter({ try{ $s.BackColor = [System.Drawing.ControlPaint]::Light([Drawing.Color]$s.Tag, 0.3) }catch{} })
+  $b.Add_MouseLeave({ try{ $s.BackColor = [Drawing.Color]$s.Tag }catch{} })
+  $tipTip.SetToolTip($b,$tip)
+  $b.Add_Click($act)
+  $drawer.Controls.Add($b)
+  return $b
+}
+
+# 侧边栏 300 宽布局: 两行按钮（工作台/星图 + 摘要/重测）→ 汇总行 → 星图动态 → 异常行清单
+$drawerBtn1 = New-DrawerButton 'AIR-Sora 工作台' 8 6 138 30 $C.green ([Drawing.Color]::FromArgb(12,20,16)) $true '打开 AIR-Sora 工作台（星图 V3）· 优先本机 127.0.0.1:8643；回退手机同网 192.168.43.4:5180（手机只能看，派单口 8770 仅本机）' { Open-AirSoraWorkbench }
+$drawerBtn2 = New-DrawerButton '任务星图' 152 6 132 30 ([Drawing.Color]::FromArgb(46,50,58)) $C.txt $false '打开任务星图 127.0.0.1:8770/tasks' { try{ Start-Process 'http://127.0.0.1:8770/tasks'; Write-Log 'drawer: open task map' }catch{} }
+$drawerBtn3 = New-DrawerButton '任务池摘要' 8 40 138 30 ([Drawing.Color]::FromArgb(46,50,58)) $C.txt $false '打开任务池摘要页 127.0.0.1:8770/tasks' { try{ Start-Process 'http://127.0.0.1:8770/tasks' }catch{} }
+
+# 汇总行: 额度 X/N(=主条绿点行数, 同口径) + 30 天平均可用率
+$drawerSum = New-Object System.Windows.Forms.Label
+$drawerSum.Text='额度 … · 30天平均 …'
+$drawerSum.AutoSize=$false
+$drawerSum.Size=New-Object Drawing.Size(284,20)
+$drawerSum.Location=New-Object Drawing.Point(8,76)
+$drawerSum.ForeColor=$C.txt
+$drawerSum.Font=New-Object Drawing.Font('Microsoft YaHei UI',8.25,[Drawing.FontStyle]::Bold)
+$drawerSum.TextAlign='MiddleLeft'
+$drawerSum.BackColor=[Drawing.Color]::Transparent
+$drawer.Controls.Add($drawerSum)
+
+# 手动重测（原 AlertPanel 重测按钮入口, 改为后台跑 probe_models.py）
+function Start-LineProbe {
+  $py = Join-Path $base 'probe_models.py'
+  if(-not (Test-Path $py)){ return }
+  try{
+    Start-Process -FilePath 'python' -ArgumentList @($py) -WindowStyle Hidden | Out-Null
+    Write-Log 'drawer: probe_models.py 已启动(手动重测)'
+  }catch{ Write-Log ('drawer: probe start failed: ' + $_.Exception.Message) }
+}
+$drawerRetest = New-Object System.Windows.Forms.Button
+$drawerRetest.Text='↻重测'
+$drawerRetest.Size=New-Object Drawing.Size(64,30); $drawerRetest.Location=New-Object Drawing.Point(152,40)
+$drawerRetest.FlatStyle='Flat'; $drawerRetest.FlatAppearance.BorderSize=0
+$drawerRetest.BackColor=[Drawing.Color]::FromArgb(46,50,58); $drawerRetest.ForeColor=[Drawing.Color]::FromArgb(154,160,168)
+$drawerRetest.Font=New-Object Drawing.Font('Microsoft YaHei UI',7.5)
+$drawerRetest.Cursor='Hand'
+$drawerRetest.Tag=[Drawing.Color]::FromArgb(46,50,58)   # hover 还原基准色
+$drawerRetest.Add_MouseEnter({ try{ $s.BackColor = [System.Drawing.ControlPaint]::Light([Drawing.Color]$s.Tag, 0.3) }catch{} })
+$drawerRetest.Add_MouseLeave({ try{ $s.BackColor = [Drawing.Color]$s.Tag }catch{} })
+$drawerRetest.Add_Click({ Start-LineProbe })
+$tipTip.SetToolTip($drawerRetest,'手动重测探活（probe_models.py 后台运行，结果由主条/侧边栏吸收）')
+$drawer.Controls.Add($drawerRetest)
+
+# 最新星图动态: GET 8770/tasks 取第一条 title/status（后台异步, 8s 超时, 失败显示「任务池离线」, 绝不阻塞 UI）
+$drawerStat = New-Object System.Windows.Forms.Label
+$drawerStat.Text='星图动态: 待展开拉取'
+$drawerStat.AutoSize=$false
+$drawerStat.Size=New-Object Drawing.Size(284,20)
+$drawerStat.Location=New-Object Drawing.Point(8,98)
+$drawerStat.ForeColor=$C.dim
+$drawerStat.Font=New-Object Drawing.Font('Microsoft YaHei UI',8.25)
+$drawerStat.TextAlign='MiddleLeft'
+$drawerStat.AutoEllipsis=$true
+$drawerStat.BackColor=[Drawing.Color]::Transparent
+$drawer.Controls.Add($drawerStat)
+
+$script:asFetchTimer = New-Object System.Windows.Forms.Timer
+$script:asFetchTimer.Interval = 120
+function Start-AirSoraFetch {
+  $script:asReq = $null; $script:asState = $null
+  $script:asDeadline = [DateTime]::Now.AddSeconds(8)
+  $drawerStat.Text = '星图动态: 拉取中…'
+  $drawerStat.ForeColor = $C.dim
+  try{
+    $req = [System.Net.WebRequest]::Create('http://127.0.0.1:8770/tasks')
+    $req.Method = 'GET'
+    $req.Timeout = 8000
+    $req.ReadWriteTimeout = 8000
+    $req.Proxy = $null
+    $req.AllowAutoRedirect = $false
+    $script:asReq = $req
+    $script:asState = $req.BeginGetResponse($null, $null)
+    $script:asFetchTimer.Start()
+  }catch{
+    $drawerStat.Text = '星图动态: 任务池离线'
+    $script:asFetchTimer.Stop()
+  }
+}
+$script:asFetchTimer.Add_Tick({
+  try{
+    if($script:asState -and $script:asState.IsCompleted){
+      $script:asFetchTimer.Stop()
+      $resp = $script:asReq.EndGetResponse($script:asState)
+      $sr = New-Object IO.StreamReader($resp.GetResponseStream(), [Text.Encoding]::UTF8)
+      $txt = $sr.ReadToEnd(); $sr.Close(); $resp.Close()
+      $j = $null
+      try{ $j = $txt | ConvertFrom-Json }catch{}
+      $t0 = $null
+      if($j -is [array]){ $a=@($j); if($a.Count -gt 0){ $t0=$a[0] } }
+      elseif($j -and $j.tasks){ $a=@($j.tasks); if($a.Count -gt 0){ $t0=$a[0] } }
+      elseif($j -and $j.data){ $a=@($j.data); if($a.Count -gt 0){ $t0=$a[0] } }
+      elseif($j -and $j.items){ $a=@($j.items); if($a.Count -gt 0){ $t0=$a[0] } }
+      if($t0){
+        $st=[string]$t0.status; if($st -eq ''){ $st=[string]$t0.state }
+        if($st -eq ''){ $st='?' }
+        $ti=[string]$t0.title; if($ti -eq ''){ $ti=[string]$t0.name }
+        if($ti.Length -gt 34){ $ti = $ti.Substring(0,34) + '…' }
+        $drawerStat.Text = ('星图动态: 【{0}】{1}' -f $st, $ti)
+        $drawerStat.ForeColor = $C.txt
+      }else{
+        $drawerStat.Text = '星图动态: 任务池暂无任务'
+        $drawerStat.ForeColor = $C.dim
+      }
+    } elseif([DateTime]::Now -gt $script:asDeadline){
+      $script:asFetchTimer.Stop()
+      try{ if($script:asReq){ $script:asReq.Abort() } }catch{}
+      $drawerStat.Text = '星图动态: 任务池离线'
+      $drawerStat.ForeColor = $C.dim
+    }
+  }catch{
+    $script:asFetchTimer.Stop()
+    try{ if($script:asReq){ $script:asReq.Abort() } }catch{}
+    $drawerStat.Text = '星图动态: 任务池离线'
+    $drawerStat.ForeColor = $C.dim
+  }
+})
+
+# ===== 探活历史持久化（v1.9：FREE-LINES-status.json 每轮次更新即追加一行; 保留 30 天; >5MB 截断; 失败轮 ok=false 也是数据）=====
+function Save-ProbeSnapshot($linesObj){
+  try{
+    if(-not (Test-Path $LINEJSON)){ return }
+    $fi = Get-Item $LINEJSON
+    if($fi.LastWriteTime -le $script:probeHistMtime){ return }   # 同一轮次不重复记录
+    $script:probeHistMtime = $fi.LastWriteTime
+    if(-not $linesObj -or -not $linesObj.lines){ return }
+    $arr = @()
+    foreach($p in $linesObj.lines.PSObject.Properties){
+      $lat = $null
+      if($null -ne $p.Value.latency_ms){ try{ $lat = [int]$p.Value.latency_ms }catch{} }
+      $arr += [ordered]@{ id = [string]$p.Name; ok = [bool]$p.Value.ok; latency_ms = $lat }
+    }
+    if($arr.Count -eq 0){ return }
+    $rec = @{ at = [DateTime]::Now.ToString('yyyy-MM-ddTHH:mm:ss'); lines = $arr } | ConvertTo-Json -Compress -Depth 4
+    $path = $script:probeHistPath
+    $needPrune = $false
+    if(Test-Path $path){
+      if((Get-Item $path).Length -gt 5MB){ $needPrune = $true }
+    }
+    $today = [DateTime]::Now.ToString('yyyy-MM-dd')
+    if($script:probeHistPruneDay -ne $today){ $script:probeHistPruneDay = $today; $needPrune = $true }   # 每天首写裁一次 30 天外旧数据
+    if($needPrune -and (Test-Path $path)){
+      $cut = [DateTime]::Now.AddDays(-30)
+      $keep = @()
+      foreach($ln in [IO.File]::ReadAllLines($path)){
+        if([string]$ln.Trim() -eq ''){ continue }
+        $in30 = $true
+        if($ln -match '"at":"([0-9T:\-\+\.]+)"'){ try{ if([DateTime]::Parse($Matches[1]) -lt $cut){ $in30 = $false } }catch{} }
+        if($in30){ $keep += $ln }
+      }
+      [IO.File]::WriteAllLines($path, $keep, (New-Object Text.UTF8Encoding($false)))
+      Write-Log ('probe-history pruned -> ' + $keep.Count + ' records')
+    }
+    [IO.File]::AppendAllText($path, $rec + "`r`n", (New-Object Text.UTF8Encoding($false)))
+    Update-ProbeStats   # 历史文件很小, 直扫刷新可用率缓存
+  }catch{ Write-Log ('probe-history append failed: ' + $_.Exception.Message) }
+}
+
+# 可用率统计（一次扫描同时算: 24h 分线 + 24h 总体 + 30 天平均; 纯文本扫描, 不访问网络）
+function Update-ProbeStats {
+  $st = @{ per24 = @{}; overall24 = @{ ok = 0; total = 0 }; spanH = 0.0; d30ok = 0; d30total = 0 }
+  try{
+    if(Test-Path $script:probeHistPath){
+      $cut24 = [DateTime]::Now.AddHours(-24)
+      $cut30 = [DateTime]::Now.AddDays(-30)
+      $now = [DateTime]::Now
+      $oldest = $now
+      $text = [IO.File]::ReadAllText($script:probeHistPath)
+      $ms = [regex]::Matches($text, '"at":"(?<at>[0-9T:\-\+\.]+)"|"id":"(?<id>[^"]+)","ok":(?<ok>true|false)')
+      $curAt = $null
+      foreach($m in $ms){
+        if($m.Groups['at'].Success){
+          try{ $curAt = [DateTime]::Parse($m.Groups['at'].Value) }catch{ $curAt = $null }
+          if($curAt -and $curAt -lt $oldest){ $oldest = $curAt }
+          continue
+        }
+        if(-not $curAt -or $curAt -lt $cut30 -or $curAt -gt $now){ continue }
+        $isok = ($m.Groups['ok'].Value -eq 'true')
+        $st.d30total++
+        if($isok){ $st.d30ok++ }
+        if($curAt -ge $cut24){
+          $st.overall24.total++
+          if($isok){ $st.overall24.ok++ }
+          $id = $m.Groups['id'].Value
+          if(-not $st.per24.ContainsKey($id)){ $st.per24[$id] = @{ ok = 0; total = 0 } }
+          $st.per24[$id].total++
+          if($isok){ $st.per24[$id].ok++ }
+        }
+      }
+      $span = ($now - $oldest).TotalHours
+      if($span -lt 0){ $span = 0 }
+      if($span -gt 24){ $span = 24 }
+      $st.spanH = [Math]::Round($span, 1)
+    }
+  }catch{ Write-Log ('probe-stats failed: ' + $_.Exception.Message) }
+  $script:probeStats = $st
+}
+
+function Get-AvailLabel([string]$id){
+  # 面板行右侧「24h 97%」可用率列; 数据不足 24h 用现有跨度并标注 (N h)
+  $st = $script:probeStats
+  if(-not $st -or -not $st.per24.ContainsKey($id)){ return '—' }
+  $e = $st.per24[$id]
+  if($e.total -le 0){ return '—' }
+  $pct = [int][Math]::Round(100.0 * $e.ok / $e.total)
+  if($st.spanH -lt 24){ return ('{0}%({1}h)' -f $pct, [Math]::Max(1, [int][Math]::Ceiling($st.spanH))) }
+  return ('24h {0}%' -f $pct)
+}
+
+function Get-Avg30Label {
+  $st = $script:probeStats
+  if(-not $st -or $st.d30total -le 0){ return '30天平均 —' }
+  $pct = [int][Math]::Round(100.0 * $st.d30ok / $st.d30total)
+  return ('30天平均 {0}%' -f $pct)
+}
+
+# 每小时把当日分线聚合写 tokens\probe-daily.json（原子写: tmp + Replace）
+function Update-ProbeDaily {
+  try{
+    if(-not (Test-Path $script:probeHistPath)){ return }
+    $today = [DateTime]::Now.ToString('yyyy-MM-dd')
+    $per = @{}
+    $text = [IO.File]::ReadAllText($script:probeHistPath)
+    $ms = [regex]::Matches($text, '"at":"(?<at>[0-9T:\-\+\.]+)"|"id":"(?<id>[^"]+)","ok":(?<ok>true|false)')
+    $curAt = $null
+    foreach($m in $ms){
+      if($m.Groups['at'].Success){
+        try{ $curAt = [DateTime]::Parse($m.Groups['at'].Value) }catch{ $curAt = $null }
+        continue
+      }
+      if(-not $curAt){ continue }
+      try{ if($curAt.ToString('yyyy-MM-dd') -ne $today){ continue } }catch{ continue }
+      $id = $m.Groups['id'].Value
+      if(-not $per.ContainsKey($id)){ $per[$id] = @{ ok_count = 0; total = 0 } }
+      $per[$id].total++
+      if($m.Groups['ok'].Value -eq 'true'){ $per[$id].ok_count++ }
+    }
+    if($per.Count -eq 0){ return }
+    $ol = New-Object System.Collections.Specialized.OrderedDictionary
+    foreach($id in ($per.Keys | Sort-Object)){
+      $e = $per[$id]
+      $pct = 0
+      if($e.total -gt 0){ $pct = [Math]::Round(100.0 * $e.ok_count / $e.total, 1) }
+      $ol[$id] = @{ ok_count = [int]$e.ok_count; total = [int]$e.total; avail_pct = $pct }
+    }
+    $out = @{ today = $today; generated_at = [DateTime]::Now.ToString('yyyy-MM-ddTHH:mm:ss'); lines = $ol }
+    $tmp = $script:probeDailyPath + '.tmp'
+    [IO.File]::WriteAllText($tmp, ($out | ConvertTo-Json -Depth 4), (New-Object Text.UTF8Encoding($false)))
+    if(Test-Path $script:probeDailyPath){ Remove-Item $script:probeDailyPath -Force -ErrorAction SilentlyContinue }; Move-Item $tmp $script:probeDailyPath -Force
+  }catch{ Write-Log ('probe-daily write failed: ' + $_.Exception.Message) }
+}
+
+$script:probeStatsTimer = New-Object System.Windows.Forms.Timer
+$script:probeStatsTimer.Interval = 300000   # 5 min 刷新可用率缓存
+$script:probeStatsTimer.Add_Tick({ Update-ProbeStats })
+$script:probeDailyTimer = New-Object System.Windows.Forms.Timer
+$script:probeDailyTimer.Interval = 3600000  # 每小时写当日聚合
+$script:probeDailyTimer.Add_Tick({ Update-ProbeDaily })
+$script:probeKickTimer = New-Object System.Windows.Forms.Timer
+$script:probeKickTimer.Interval = 8000
+$script:probeKickTimer.Add_Tick({
+  $script:probeKickTimer.Stop()
+  Update-ProbeStats
+  Update-ProbeDaily
+  $script:probeStatsTimer.Start()
+  $script:probeDailyTimer.Start()
+})
+$script:probeKickTimer.Start()
+
+# ===== AIR-Sora 入口（优先本机星图 V3 8643, 不通回退手机同网 LAN 5180）=====
+function Test-TcpOpen([string]$h,[int]$port){
+  try{
+    $tc = New-Object System.Net.Sockets.TcpClient
+    $ar = $tc.BeginConnect($h, $port, $null, $null)
+    $ok = $ar.AsyncWaitHandle.WaitOne(1200, $false) -and $tc.Connected
+    $tc.Close()
+    return $ok
+  }catch{ return $false }
+}
+function Open-AirSoraWorkbench {
+  if(Test-TcpOpen '127.0.0.1' 8643){
+    try{ Start-Process 'http://127.0.0.1:8643/'; Write-Log 'open air-sora: local 8643'; return }catch{}
+  }
+  if(Test-TcpOpen '192.168.43.4' 5180){
+    try{ Start-Process 'http://192.168.43.4:5180/'; Write-Log 'open air-sora: lan 5180 (派单口 8770 仅绑本机, 手机只能看不能派单)' }catch{}
+    # 手机同网提示(每次启动只弹一次): 看得到页面, 但派单口 8770 只绑 127.0.0.1
+    try{
+      $tipFlag = Join-Path $TOKDIR 'air-sora-lan-tip.json'
+      $tipToday = [DateTime]::Now.ToString('yyyy-MM-dd')
+      $ts = Read-Utf8Json $tipFlag
+      if(-not $ts -or $ts.last -ne $tipToday){
+        [IO.File]::WriteAllText($tipFlag, (@{ last=$tipToday } | ConvertTo-Json), (New-Object Text.UTF8Encoding($false)))
+        [Windows.Forms.MessageBox]::Show(
+          "已打开 AIR-Sora 工作台（手机同网 192.168.43.4:5180）。`n`n注意：这个页面手机能看，但派单不行 —— 派单口 8770 只监听电脑本机 127.0.0.1，手机访问不到。`n`n手机要看额度/任务状态可以；要派单请在电脑上操作。",
+          'ALEN 额度条 · 手机同网说明',
+          [Windows.Forms.MessageBoxButtons]::OK,
+          [Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+      }
+    }catch{ Write-Log ('lan tip failed: ' + $_.Exception.Message) }
+    return
+  }
+  try{ Start-Process 'http://127.0.0.1:8643/' }catch{}
+  Write-Log 'open air-sora: both probes failed, opened local anyway'
+}
+
+# ===== 侧边栏异常行渲染（与主条同源: $script:recLines 的 dot/right 即主条行数据）=====
+function New-DrawerRow([string]$nm,[string]$rt,$dotC,[string]$avail,[string]$tip){
+  $rp = New-Object System.Windows.Forms.Panel
+  $rp.Size=New-Object Drawing.Size(284,22); $rp.Location=New-Object Drawing.Point(8,$script:drawerRowY)
+  $rp.BackColor=[Drawing.Color]::FromArgb(32,35,42)
+  $d = New-Object System.Windows.Forms.Label
+  $d.Size=New-Object Drawing.Size(8,8); $d.Location=New-Object Drawing.Point(5,7); $d.BackColor=$dotC
+  $n = New-Object System.Windows.Forms.Label
+  $n.Text=$nm; $n.AutoSize=$false; $n.Size=New-Object Drawing.Size(84,20); $n.Location=New-Object Drawing.Point(17,1)
+  $n.ForeColor=$C.txt; $n.Font=New-Object Drawing.Font('Microsoft YaHei UI',8.25); $n.BackColor=[Drawing.Color]::Transparent
+  $s = New-Object System.Windows.Forms.Label
+  $s.Text=$rt; $s.AutoSize=$false; $s.Size=New-Object Drawing.Size(120,20); $s.Location=New-Object Drawing.Point(103,1)
+  $s.ForeColor=$C.dim; $s.Font=New-Object Drawing.Font('Microsoft YaHei UI',8); $s.BackColor=[Drawing.Color]::Transparent
+  $s.AutoEllipsis=$true; $s.TextAlign='MiddleLeft'
+  $a = New-Object System.Windows.Forms.Label
+  $a.Text=$avail; $a.AutoSize=$false; $a.Size=New-Object Drawing.Size(64,20); $a.Location=New-Object Drawing.Point(214,1)
+  $a.ForeColor=$C.gray; $a.Font=New-Object Drawing.Font('Microsoft YaHei UI',8); $a.BackColor=[Drawing.Color]::Transparent
+  $a.TextAlign='MiddleRight'
+  if($avail -ne '—'){
+    $pct = 0
+    if($avail -match '(\d+)%'){ $pct = [int]$Matches[1] }
+    if($pct -ge 95){ $a.ForeColor=$C.green } elseif($pct -ge 80){ $a.ForeColor=$C.orange } else { $a.ForeColor=$C.red }
+  }
+  foreach($ctl in @($d,$n,$s,$a)){ $rp.Controls.Add($ctl) }
+  if($tip){ $tipTip.SetToolTip($rp,$tip); $tipTip.SetToolTip($n,$tip) }
+  $drawer.Controls.Add($rp)
+  $script:drawerRowCtl += $rp
+  $script:drawerRowY += 24
+}
+
+function Update-DrawerRows {
+  # 注意: 循环变量不能用 $c —— 会因 PowerShell 变量大小写不敏感遮蔽调色板 $C
+  foreach($oldRow in @($script:drawerRowCtl)){ try{ $drawer.Controls.Remove($oldRow); $oldRow.Dispose() }catch{} }
+  $script:drawerRowCtl = @()
+  $script:drawerRowY = 122
+  $rl = @($script:recLines)
+  $okCnt = @($rl | Where-Object { $_.ok }).Count
+  $bad = @($rl | Where-Object { -not $_.ok })
+  $txt = ('额度 {0}/{1} · {2}' -f $okCnt, $rl.Count, (Get-Avg30Label))
+  if($bad.Count -gt 3){ $txt += (' · 异常 {0} 条' -f $bad.Count) }
+  $drawerSum.Text = $txt
+  if($bad.Count -eq 0){
+    $ov = '—'
+    $s = $script:probeStats
+    if($s -and $s.overall24.total -gt 0){
+      $pct = [int][Math]::Round(100.0 * $s.overall24.ok / $s.overall24.total)
+      if($s.spanH -lt 24){ $ov = ('{0}%({1}h)' -f $pct, [Math]::Max(1, [int][Math]::Ceiling($s.spanH))) }
+      else{ $ov = ('24h {0}%' -f $pct) }
+    }
+    New-DrawerRow '全部线路正常' '与主条同口径' $C.green $ov '可用率=近24h探活统计(不足24h标注实际跨度); 与主条绿点同口径'
+  }else{
+    foreach($b in ($bad | Select-Object -First 3)){
+      New-DrawerRow ([string]$b.name) ([string]$b.right) ($b.dot) (Get-AvailLabel ([string]$b.id)) ('与主条行一致 · ' + [string]$b.id)
+    }
+  }
+
+  # ---- 待复测任务（local_scan.py 每 5 分钟生成; 忽略=30 分钟后升级★重要确认; 丢弃=永久不再出现）----
+  $tasks = @()
+  try{ $tj = Read-Utf8Json (Join-Path $TOKDIR 'reprobe-tasks.json'); if($tj -and $tj.tasks){ $tasks = @($tj.tasks) } }catch{}
+  if($tasks.Count -gt 0){
+    New-DrawerSectionLabel ('待复测任务 {0}' -f $tasks.Count)
+    foreach($t in ($tasks | Select-Object -First 5)){
+      $treason = [string]$t.reason
+      if([bool]$t.important){ $treason = '★重要确认 ' + $treason }
+      New-DrawerTaskRow ([string]$t.id) $treason
+    }
+  }
+
+  # ---- 本地模型（自动发现: 3425 magpie / Ollama / LM Studio; 新装即自动导入 opencode）----
+  $lls = @()
+  try{ $lj = Read-Utf8Json (Join-Path $TOKDIR 'local-lines.json'); if($lj -and $lj.lines){ $lls = @($lj.lines) } }catch{}
+  if($lls.Count -gt 0){
+    New-DrawerSectionLabel ('本地模型 {0}' -f $lls.Count)
+    foreach($l in $lls){
+      if([bool]$l.ok){
+        New-DrawerRow ([string]$l.id) ('在线 · ' + @($l.models).Count + ' 个模型') $C.green '—' ('本地服务 · ' + [string]$l.base + ' · 额度不足时自动兜底切换')
+      }else{
+        New-DrawerRow ([string]$l.id) '离线' $C.red '—' ('本地服务 · ' + [string]$l.base)
+      }
+    }
+  }
+}
+
+function New-DrawerSectionLabel([string]$txt){
+  $h = New-Object System.Windows.Forms.Label
+  $h.Text=('── {0} ──' -f $txt)
+  $h.AutoSize=$false; $h.Size=New-Object Drawing.Size(284,16)
+  $h.Location=New-Object Drawing.Point(8,($script:drawerRowY + 4))
+  $h.ForeColor=[Drawing.Color]::FromArgb(120,160,255)
+  $h.Font=New-Object Drawing.Font('Microsoft YaHei UI',7.5,[Drawing.FontStyle]::Bold)
+  $h.BackColor=[Drawing.Color]::Transparent
+  $drawer.Controls.Add($h)
+  $script:drawerRowCtl += $h
+  $script:drawerRowY += 22
+}
+
+# 待复测任务行: 名称 + 原因 + [忽略]/[丢弃] 两个小按钮（点击后台调 local_scan.py 后重建行）
+function New-DrawerTaskRow([string]$tid,[string]$reason){
+  $rp = New-Object System.Windows.Forms.Panel
+  $rp.Size=New-Object Drawing.Size(284,22); $rp.Location=New-Object Drawing.Point(8,$script:drawerRowY)
+  $rp.BackColor=[Drawing.Color]::FromArgb(32,35,42)
+  $n = New-Object System.Windows.Forms.Label
+  $n.Text=$tid; $n.AutoSize=$false; $n.Size=New-Object Drawing.Size(72,20); $n.Location=New-Object Drawing.Point(5,1)
+  $n.ForeColor=$C.orange; $n.Font=New-Object Drawing.Font('Microsoft YaHei UI',8.25); $n.BackColor=[Drawing.Color]::Transparent; $n.AutoEllipsis=$true
+  $s = New-Object System.Windows.Forms.Label
+  $s.Text=$reason; $s.AutoSize=$false; $s.Size=New-Object Drawing.Size(130,20); $s.Location=New-Object Drawing.Point(80,1)
+  $s.ForeColor=$C.dim; $s.Font=New-Object Drawing.Font('Microsoft YaHei UI',7.5); $s.BackColor=[Drawing.Color]::Transparent; $s.AutoEllipsis=$true; $s.TextAlign='MiddleLeft'
+  $bI = New-Object System.Windows.Forms.Button
+  $bI.Text='忽略'; $bI.Tag=$tid
+  $bI.Size=New-Object Drawing.Size(40,18); $bI.Location=New-Object Drawing.Point(212,2)
+  $bI.FlatStyle='Flat'; $bI.FlatAppearance.BorderSize=0
+  $bI.BackColor=[Drawing.Color]::FromArgb(52,58,66); $bI.ForeColor=$C.dim
+  $bI.Font=New-Object Drawing.Font('Microsoft YaHei UI',7); $bI.Cursor='Hand'
+  $bI.Add_Click({ try{ Start-Process -FilePath 'python' -ArgumentList @((Join-Path $base 'local_scan.py'),'--ignore',($this.Tag),'--quiet') -WindowStyle Hidden | Out-Null; Write-Log ('reprobe ignore: ' + $this.Tag); $rebuild.Start() }catch{} })
+  $tipTip.SetToolTip($bI,'忽略: 30 分钟后升级 ★重要确认 再提醒一次')
+  $bD = New-Object System.Windows.Forms.Button
+  $bD.Text='丢弃'; $bD.Tag=$tid
+  $bD.Size=New-Object Drawing.Size(28,18); $bD.Location=New-Object Drawing.Point(254,2)
+  $bD.FlatStyle='Flat'; $bD.FlatAppearance.BorderSize=0
+  $bD.BackColor=[Drawing.Color]::FromArgb(112,38,44); $bD.ForeColor=$C.dim
+  $bD.Font=New-Object Drawing.Font('Microsoft YaHei UI',7); $bD.Cursor='Hand'
+  $bD.Add_Click({ try{ Start-Process -FilePath 'python' -ArgumentList @((Join-Path $base 'local_scan.py'),'--discard',($this.Tag),'--quiet') -WindowStyle Hidden | Out-Null; Write-Log ('reprobe discard: ' + $this.Tag); $rebuild.Start() }catch{} })
+  $tipTip.SetToolTip($bD,'丢弃: 确认不要了, 永久不再出现在待复测列表')
+  foreach($ctl in @($n,$s,$bI,$bD)){ $rp.Controls.Add($ctl) }
+  $drawer.Controls.Add($rp)
+  $script:drawerRowCtl += $rp
+  $script:drawerRowY += 24
+}
+
+# 标题栏右侧触发按钮: ◀AIR-Sora 向左展开侧边栏 / ▶收起; 收起状态下底色承担异常提醒(红/橙)
+$hdrBtn = New-Object System.Windows.Forms.Button
+$hdrBtn.Text='◀ AIR-Sora'
+$hdrBtn.AutoSize=$false
+$hdrBtn.Size=New-Object Drawing.Size(78,22)
+$hdrBtn.Location=New-Object Drawing.Point(($W-86),9)
+$hdrBtn.FlatStyle='Flat'; $hdrBtn.FlatAppearance.BorderSize=0
+$hdrBtn.BackColor=[Drawing.Color]::FromArgb(46,50,58)
+$hdrBtn.ForeColor=[Drawing.Color]::FromArgb(124,156,255)
+$hdrBtn.Font=New-Object Drawing.Font('Microsoft YaHei UI',7.5)
+$hdrBtn.Cursor='Hand'
+$hdrBtn.Add_Click({ Toggle-Drawer })
+$tipTip.SetToolTip($hdrBtn,'向左展开/收起 AIR-Sora 侧边栏（也可双击标题）; 收起时按钮变红/橙 = 有线路异常')
+$f.Controls.Add($hdrBtn)
+$title.Add_DoubleClick({ Toggle-Drawer })
+
+function Set-HdrBtnAlert {
+  try{
+    if($script:drawerOpen){ $hdrBtn.BackColor=[Drawing.Color]::FromArgb(46,50,58); return }
+    $worst = 0
+    foreach($r in @($script:recLines)){
+      if(-not $r.ok){
+        if($r.dot -eq $C.red){ $worst = 2 }
+        elseif($worst -lt 1){ $worst = 1 }
+      }
+    }
+    if($worst -eq 2){ $hdrBtn.BackColor=[Drawing.Color]::FromArgb(112,38,44) }
+    elseif($worst -eq 1){ $hdrBtn.BackColor=[Drawing.Color]::FromArgb(94,66,24) }
+    else{ $hdrBtn.BackColor=[Drawing.Color]::FromArgb(46,50,58) }
+  }catch{ $hdrBtn.BackColor=[Drawing.Color]::FromArgb(46,50,58) }
+}
+
+# 侧边栏几何: 右缘锚定（fX+fW 恒定 = wa.Right-8）、fY 不变; p = 当前展开像素(0..SBW)
+# 主条列（标题/sub/hdrBtn/列表）本地 X 同步右移 p → 屏幕上主条位置原样不动, 左侧揭出侧边栏
+function Set-SidebarGeometry([int]$p){
+  $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+  $fx = ($wa.Right - 8) - $W - $p
+  if($fx -lt $wa.Left){ $fx = $wa.Left }   # 工作区边界保护: 展开后不出左屏
+  $f.Location = New-Object Drawing.Point($fx, $f.Top)
+  $f.Width = $W + $p
+  $drawer.Location = New-Object Drawing.Point(0, 0)
+  $drawer.Size = New-Object Drawing.Size($p, $f.Height)
+  $title.Location   = New-Object Drawing.Point((12 + $p), 9)
+  $sub.Location     = New-Object Drawing.Point(($script:subX + $p), 11)
+  $hdrBtn.Location  = New-Object Drawing.Point(($W - 86 + $p), 9)
+  $list.Location    = New-Object Drawing.Point($p, $HDR)
+  $drawer.BringToFront()
+}
+
+function Toggle-Drawer {
+  if($script:drawerAnim.on){ return }   # 动画进行中忽略连点
+  $script:asFetchTimer.Stop()
+  if($script:drawerOpen){
+    $script:drawerOpen = $false
+    $hdrBtn.Text = '◀ AIR-Sora'
+    if($script:sbNoAnim){
+      # 无动画直接收起（横向动画抖动兜底路径）
+      Set-SidebarGeometry 0
+      $drawer.Visible = $false
+      $drawer.Size = New-Object Drawing.Size(0, $f.Height)
+      [void](Build-Rows)
+    }else{
+      $script:drawerAnim = @{ on=$true; opening=$false; p=$script:SBW }
+      $script:drawerTimer.Start()
+    }
+  }else{
+    $script:drawerOpen = $true
+    $hdrBtn.Text = '▶ 收起'
+    if(-not $script:drawerRounded){
+      $script:drawerRounded = $true
+      foreach($b in @($drawerBtn1,$drawerBtn2,$drawerBtn3,$drawerRetest,$hdrBtn)){
+        try{
+          $p = Get-RoundRect 0 0 $b.Width $b.Height 6
+          $b.Region = New-Object Drawing.Region($p)
+          $p.Dispose()
+        }catch{}
+      }
+    }
+    $drawer.Visible = $true
+    try{ Update-DrawerRows }catch{ Write-Log ('drawer rows failed: ' + $_.Exception.Message) }
+    Start-AirSoraFetch
+    Set-HdrBtnAlert
+    if($script:sbNoAnim){
+      # 无动画直接展开（抖动兜底路径）
+      Set-SidebarGeometry $script:SBW
+      [void](Build-Rows)
+    }else{
+      $script:drawerAnim = @{ on=$true; opening=$true; p=0 }
+      $script:drawerTimer.Start()
+    }
+  }
+}
+
+# 横向滑出/收回动画: 每 15ms 步进 12px（300px 约 0.38s）; Location.X 与 Width 同步反向变化;
+# 两端完成时按目标态重排一次保证几何一致。若抖动: $script:sbNoAnim = $true 退化无动画直接开合
+$script:drawerTimer = New-Object System.Windows.Forms.Timer
+$script:drawerTimer.Interval = 15
+$script:drawerTimer.Add_Tick({
+  $a = $script:drawerAnim
+  if(-not $a.on){ $script:drawerTimer.Stop(); return }
+  if($a.opening){
+    $a.p = $a.p + 12
+    if($a.p -gt $script:SBW){ $a.p = $script:SBW }
+  }else{
+    $a.p = $a.p - 12
+    if($a.p -lt 0){ $a.p = 0 }
+  }
+  Set-SidebarGeometry ([int]$a.p)
+  if((-not $a.opening) -and $a.p -le 0){
+    $a.on = $false
+    $script:drawerTimer.Stop()
+    $drawer.Visible = $false
+    $drawer.Size = New-Object Drawing.Size(0, $f.Height)
+    [void](Build-Rows)   # 按收起态重排: 窗体几何还原/标题按钮变色
+  }
+  if($a.opening -and $a.p -ge $script:SBW){
+    $a.on = $false
+    $script:drawerTimer.Stop()
+    [void](Build-Rows)
+  }
+})
 
 function Get-RoundRect([int]$x,[int]$y,[int]$w,[int]$h,[int]$rad){
   if($w -lt 2){ $w=2 }; if($h -lt 2){ $h=2 }
@@ -550,8 +1164,8 @@ function New-ProviderRow([string]$id,[string]$name,[string]$right,[double]$frac,
 
 
   $rl = New-Object System.Windows.Forms.Label
-  $rl.Text=$right; $rl.AutoSize=$false; $rl.Size=New-Object Drawing.Size(158,20)   # 加宽: 详情叠加后不截断
-  $rl.Location=New-Object Drawing.Point(194,6); $rl.ForeColor=$C.dim               # 左移, 右缘仍 352
+  $rl.Text=$right; $rl.AutoSize=$false; $rl.Size=New-Object Drawing.Size(183,20)   # 385 宽: 右缘 377 = W-8（原 360 宽右缘 352, 同步 +25）
+  $rl.Location=New-Object Drawing.Point(194,6); $rl.ForeColor=$C.dim               # 详情右对齐, 右缘仍贴 W-8
   $rl.Font=New-Object Drawing.Font('Microsoft YaHei UI',8.25); $rl.TextAlign='MiddleRight'
   $rl.BackColor=[Drawing.Color]::Transparent
 
@@ -582,7 +1196,7 @@ function New-ModelRow([string]$name,[string]$right,[double]$frac,$fillC,[string]
 
 
   $rl = New-Object System.Windows.Forms.Label
-  $rl.Text=$right; $rl.AutoSize=$false; $rl.Size=New-Object Drawing.Size(70,18)
+  $rl.Text=$right; $rl.AutoSize=$false; $rl.Size=New-Object Drawing.Size(95,18)    # 385 宽: 右缘 361 = 模型行缘 373-12（原 70 宽右缘 336, 同步 +25）
   $rl.Location=New-Object Drawing.Point(266,3)
   $rl.ForeColor = $rightColor
   $rl.Font=New-Object Drawing.Font('Microsoft YaHei UI',8.25); $rl.TextAlign='MiddleRight'
@@ -721,6 +1335,7 @@ function Build-Rows{
   if($keys -and $keys.keys){ foreach($k in $keys.keys){ $keyMap[$k.name]=$k } }
   $lineMap=@{}
   if($lines -and $lines.lines){ foreach($p in $lines.lines.PSObject.Properties){ $lineMap[$p.Name]=$p.Value } }
+  [void](Save-ProbeSnapshot $lines)   # v1.9: 探活轮次快照(FREE-LINES mtime 变化才追加, 探活历史持久化)
 
   $y = 0
   $now = [DateTimeOffset]::Now
@@ -924,13 +1539,13 @@ function Build-Rows{
       $script:provIds += $t.id
       if($script:selLine -and $t.id -eq $script:selLine){ $right = '✓ 当前 · ' + $right }
 
-      $script:recLines += [pscustomobject]@{ id=[string]$t.id; line=[string]$lineKey[$t.id]; name=[string]$nm; ok=(($dot -eq $C.green) -and $authOk -and $provOk) }
+      $script:recLines += [pscustomobject]@{ id=[string]$t.id; line=[string]$lineKey[$t.id]; name=[string]$nm; ok=(($dot -eq $C.green) -and $authOk -and $provOk); dot=$dot; right=$right }   # v1.9: dot/right 供 AIR-Sora 延伸抽屉同源渲染
       New-ProviderRow $t.id $nm $right $frac $dot $fill $tip $y ($mdl.Count -gt 0) $exp $C.rowBrd
       if($t.id -eq 'baizhi'){
         $script:bzRowY = $y
         foreach($cl in $script:rowCtl[-1].Controls){
           if($cl -is [System.Windows.Forms.Label] -and $cl.Width -ge 100 -and $cl.TextAlign -eq 'MiddleRight'){
-            $cl.Location = New-Object Drawing.Point(194,6); $cl.Size = New-Object Drawing.Size(114,20)   # 给行末「领取」按钮让位
+            $cl.Location = New-Object Drawing.Point(194,6); $cl.Size = New-Object Drawing.Size(133,20)   # 给行末「领取」按钮让位（385 宽: 缩至 327, 按钮区 331 起）
           }
         }
       }
@@ -938,7 +1553,7 @@ function Build-Rows{
         $script:dsRowY = $y
         foreach($cl in $script:rowCtl[-1].Controls){
           if($cl -is [System.Windows.Forms.Label] -and $cl.Width -ge 100 -and $cl.TextAlign -eq 'MiddleRight'){
-            $cl.Location = New-Object Drawing.Point(194,6); $cl.Size = New-Object Drawing.Size(114,20)   # 给行末「充值」按钮让位
+            $cl.Location = New-Object Drawing.Point(194,6); $cl.Size = New-Object Drawing.Size(133,20)   # 给行末「充值」按钮让位（385 宽: 缩至 327, 按钮区 331 起）
           }
         }
       }
@@ -1035,10 +1650,25 @@ function Build-Rows{
   $contentH = [Math]::Max(0, $y)
   $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
   $maxH = [Math]::Max(200, $wa.Height - 80)
+  # v2.0: 侧边栏向左展开, 列表不再纵向下移（drawerExtra 已废除）; 窗体高度只由内容决定
   $f.Height = [int][Math]::Min(($HDR + $contentH + 10), $maxH)
   $list.Size = New-Object Drawing.Size($W, ($f.Height - $HDR))
   $list.AutoScrollMinSize = New-Object Drawing.Size(0, ($contentH + 6))
-  $f.Location = New-Object Drawing.Point(($wa.Right - $W - 8), ($wa.Bottom - $f.Height - 8))
+  if($script:drawerOpen){
+    # 展开态: 右缘锚定（fX+fW 恒定）、fY 不变; 主条列本地 X 右移 SBW, 屏幕位置不动
+    $drawer.Size = New-Object Drawing.Size($script:SBW, $f.Height)
+    $f.Location = New-Object Drawing.Point(([Math]::Max($wa.Left, ($wa.Right - $W - $script:SBW - 8))), ($wa.Bottom - $f.Height - 8))
+    $title.Location  = New-Object Drawing.Point((12 + $script:SBW), 9)
+    $sub.Location    = New-Object Drawing.Point(($script:subX + $script:SBW), 11)
+    $hdrBtn.Location = New-Object Drawing.Point(($W - 86 + $script:SBW), 9)
+    $list.Location   = New-Object Drawing.Point($script:SBW, $HDR)
+  }else{
+    $f.Location = New-Object Drawing.Point(($wa.Right - $W - 8), ($wa.Bottom - $f.Height - 8))
+    $title.Location  = New-Object Drawing.Point(12, 9)
+    $sub.Location    = New-Object Drawing.Point($script:subX, 11)
+    $hdrBtn.Location = New-Object Drawing.Point(($W - 86), 9)
+    $list.Location   = New-Object Drawing.Point(0, $HDR)
+  }
   $sub.Text = ('{0} 条线 · {1}' -f $n, [DateTime]::Now.ToString('HH:mm'))
   if($script:bzBtn){
     $script:bzBtn.Text = if((Get-BaizhiDailyText) -eq '待验证'){ '验证' }else{ '领取' }
@@ -1071,13 +1701,16 @@ function Build-Rows{
     }
   }catch{}
   Write-Recommendation
-  # 线路异常提醒（只读 TOKENS.json 的 probe 结果，不额外发请求）
-  try{ Update-AlertPanel $f }catch{ Write-Log ('alert panel failed: ' + $_.Exception.Message) }
+  # v1.9: 独立异常提醒窗已取消(并入 AIR-Sora 延伸抽屉, 数据同源); 收起时由标题按钮变色承担提醒
+  Set-HdrBtnAlert
+  if($script:drawerOpen){ try{ Update-DrawerRows }catch{ Write-Log ('drawer rows failed: ' + $_.Exception.Message) } }
   return $n
 }
 
 $cm = New-Object System.Windows.Forms.ContextMenuStrip
 $i1=$cm.Items.Add('立即刷新');        $i1.Add_Click({ [void](Build-Rows) })
+$iAs=$cm.Items.Add('AIR-Sora 工作台'); $iAs.Add_Click({ Open-AirSoraWorkbench })   # v1.9: 优先 127.0.0.1:8643, LAN 仅作回退
+$iMap=$cm.Items.Add('任务星图');       $iMap.Add_Click({ try{ Start-Process 'http://127.0.0.1:8770/tasks'; Write-Log 'menu: open task map' }catch{} })
 $i2=$cm.Items.Add('置顶 开/关');      $i2.Add_Click({ $f.TopMost = -not $f.TopMost })
 $i5=$cm.Items.Add('全部展开');        $i5.Add_Click({ foreach($id in $script:provIds){ $script:expanded[$id]=$true }; [void](Build-Rows) })
 $i6=$cm.Items.Add('全部收起');        $i6.Add_Click({ $script:expanded=@{}; [void](Build-Rows) })
@@ -1086,22 +1719,6 @@ $i3=$cm.Items.Add('打开台账目录');    $i3.Add_Click({ Start-Process explor
 $i7=$cm.Items.Add('复制推荐可用线路'); $i7.Add_Click({ try{ [Windows.Forms.Clipboard]::SetText((Get-Content (Join-Path $TOKDIR 'recommended-line.json') -Raw)) }catch{} })
 $i8=$cm.Items.Add('排序: 推荐序/自动'); $i8.Add_Click({ if($script:sortMode -eq 'auto'){ $script:sortMode='recommend' }else{ $script:sortMode='auto' }; [void](Build-Rows) })
 $i8b=$cm.Items.Add('警戒值配置（warn.json）'); $i8b.Add_Click({ try{ Start-Process notepad $WARNJSON }catch{} })
-$iAl1=$cm.Items.Add('异常提醒 开/关')
-$iAl1.Add_Click({
-  $script:alertEnabled = -not $script:alertEnabled
-  if(-not $script:alertEnabled -and $script:alertForm){ $script:alertForm.Hide() }
-  $script:alertSig = ''
-  Write-Log ('alert enabled=' + $script:alertEnabled)
-  [void](Build-Rows)
-})
-$iAl2=$cm.Items.Add('查看全部线路状态（含长期不可用）')
-$iAl2.Add_Click({
-  $script:alertForceShow = $true
-  $script:alertExpanded  = $true
-  $script:alertHidden    = $false
-  $script:alertSig       = ''
-  [void](Build-Rows)
-})
 $i10=$cm.Items.Add('设置百智云积分…')
 $i10.Add_Click({
   $df = New-Object System.Windows.Forms.Form
@@ -1170,6 +1787,38 @@ $i13.Add_Click({
 $i4=$cm.Items.Add('退出');            $i4.Add_Click({ $f.Close() })
 $f.ContextMenuStrip = $cm
 $list.ContextMenuStrip = $cm
+
+# v1.9.1: 右键菜单深色化（替换默认白底「网吧样式」用户第一痛点；菜单项保持完全一致）
+# 背景 32,36,44 · 文字 230,232,235 · 悬停 60,66,78 · 边框 70,76,88
+try{
+  if(-not ('ALENMenuColors' -as [type])){
+    Add-Type -TypeDefinition @"
+using System.Drawing;
+using System.Windows.Forms;
+public class ALENMenuColors : ProfessionalColorTable {
+    public override Color ToolStripDropDownBackground { get { return Color.FromArgb(32,36,44); } }
+    public override Color ImageMarginGradientBegin { get { return Color.FromArgb(32,36,44); } }
+    public override Color ImageMarginGradientMiddle { get { return Color.FromArgb(32,36,44); } }
+    public override Color ImageMarginGradientEnd { get { return Color.FromArgb(32,36,44); } }
+    public override Color MenuBorder { get { return Color.FromArgb(70,76,88); } }
+    public override Color MenuItemBorder { get { return Color.FromArgb(70,76,88); } }
+    public override Color MenuItemSelected { get { return Color.FromArgb(60,66,78); } }
+    public override Color MenuItemSelectedGradientBegin { get { return Color.FromArgb(60,66,78); } }
+    public override Color MenuItemSelectedGradientEnd { get { return Color.FromArgb(60,66,78); } }
+    public override Color MenuItemPressedGradientBegin { get { return Color.FromArgb(60,66,78); } }
+    public override Color MenuItemPressedGradientEnd { get { return Color.FromArgb(60,66,78); } }
+    public override Color CheckBackground { get { return Color.FromArgb(60,66,78); } }
+    public override Color CheckSelectedBackground { get { return Color.FromArgb(60,66,78); } }
+    public override Color CheckPressedBackground { get { return Color.FromArgb(60,66,78); } }
+    public override Color SeparatorDark { get { return Color.FromArgb(70,76,88); } }
+    public override Color SeparatorLight { get { return Color.FromArgb(70,76,88); } }
+}
+"@ -ReferencedAssemblies @('System.Windows.Forms','System.Drawing')
+  }
+  $alenMenuColors = New-Object ALENMenuColors
+  $cm.Renderer = New-Object System.Windows.Forms.ToolStripProfessionalRenderer -ArgumentList $alenMenuColors
+  foreach($mi in $cm.Items){ try{ $mi.ForeColor = [Drawing.Color]::FromArgb(230,232,235) }catch{} }
+}catch{ Write-Log ('dark menu renderer failed: ' + $_.Exception.Message) }
 
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 120000
@@ -1243,7 +1892,35 @@ $script:syncTimer.Start()
 Invoke-ModelSync
 Invoke-WechatAlert
 
+# 每 5 分钟: 本地模型自扫描（发现/导入/待复测任务池）+ 额度不足时自动换模型+key（本地兜底）
+$script:scanTimer = New-Object System.Windows.Forms.Timer
+$script:scanTimer.Interval = 300000
+$script:scanTimer.Add_Tick({ Invoke-LocalScan })
+$script:scanTimer.Start()
+Invoke-LocalScan
+
 $rows = Build-Rows
 Write-Log ('shown rows=' + $rows)
+
+# [2026-11-29 浮动窗退役] ScheduleFloat.ps1 / TaskPoolFloat.ps1 已下线（文件存档为 retired-*.ps1.txt），
+# 活信息合并进 AirSoraPanel.ps1 标题下状态条；提示仅保留主条 ◀AIR-Sora 按钮变色（Set-HdrBtnAlert）
+# AIR-Sora 协作台 · 白云协作窗（独立进程，不抢焦点；单实例互斥名 AIRSORA_PANEL_MUTEX）
+try{
+  $ap = Join-Path $base 'AirSoraPanel.ps1'
+  if(Test-Path $ap){
+    $script:apCreated = $false
+    $apMutex = New-Object Threading.Mutex($false,'AIRSORA_PANEL_MUTEX',[ref]$script:apCreated)
+    if($script:apCreated){
+      Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-STA','-WindowStyle','Minimized','-File',"`"$ap`"" | Out-Null
+      Write-Log 'air-sora panel started'
+    }
+  }
+}catch{ Write-Log ('air-sora panel failed: ' + $_.Exception.Message) }
+
 [System.Windows.Forms.Application]::Run($f)
+# [2026-11-29 浮动窗退役] 原两段浮动窗退出联动 Kill 已删除（ScheduleFloat/TaskPoolFloat 已下线）
+# 额度条退出时一并关掉 AIR-Sora 协作台
+try{
+  Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*AirSoraPanel.ps1*' -and $_.Name -like 'powershell*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+}catch{}
 Write-Log 'closed'
