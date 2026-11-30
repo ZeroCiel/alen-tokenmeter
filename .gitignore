@@ -34,3 +34,7 @@ wechat-notify-state.json
 wechat-push.log
 gateway-cooldown.json
 gateway.log
+# 本地自用工具中枢（GitHub/Gitee 均忽略, 他人请用原始协议）
+alen-tools/
+xianyu-cookie*.txt
+**/.config/alen-tools/
