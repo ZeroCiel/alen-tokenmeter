@@ -104,6 +104,17 @@ function Invoke-LocalScan {
   }catch{
     Write-Log ('local-scan failed: ' + $_.Exception.Message)
   }
+  # 网页版额度条保活: 8801 未监听就拉起（手机同网可看, 写操作仅限本机）
+  try{
+    $up = (Get-NetTCPConnection -LocalPort 8801 -State Listen -EA SilentlyContinue) -ne $null
+    if(-not $up){
+      $js = Join-Path $base 'web_meter.mjs'
+      if(Test-Path $js){
+        Start-Process -FilePath 'node' -ArgumentList @($js,'--port','8801') -WindowStyle Hidden | Out-Null
+        Write-Log 'web-meter started (port 8801)'
+      }
+    }
+  }catch{}
 }
 
 # ===== 百智云每日领积分（配合额度条的控件 + 每日自动）=====
@@ -454,6 +465,7 @@ $script:skinMeta = @{}
 # 数据: 线路行直接吃 Build-Rows 捕获的 $script:recLines(dot/right 与主条完全一致, 同一口径)
 #       可用率来自 tokens\probe-history.jsonl(探活轮次持久化)聚合; 星图动态后台异步拉 8770/tasks
 $script:SBW          = 300
+$script:SBH          = 620      # [2026-11-30 整合令] 侧边栏展开为完整工作台时窗体目标高（底部锚定，上长）
 $script:drawerOpen    = $false   # 重启默认收起
 $script:drawerAnim    = @{ on=$false; opening=$true; p=0 }
 $script:drawerRounded = $false
