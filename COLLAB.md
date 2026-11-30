@@ -1,4 +1,4 @@
-﻿# TokenMeter 多代理协作契约（2026-11-29）
+# TokenMeter 多代理协作契约（2026-11-29）
 
 > 给所有在此产品上干活的 agent：**文件所有权不重叠，数据桥走 JSON**。违反此契约=互相覆盖返工。
 
@@ -33,6 +33,9 @@
 | `retired-ScheduleFloat.ps1.txt` / `retired-TaskPoolFloat.ps1.txt` | 已退役存档 | 勿重启、勿删除、勿改名回 .ps1 |
 | `select_model.py` / `probe_models.py` | ZCode | 自动选线/探活 |
 | `knowledge\`（ALEN 知识库：index.md + 01-协作契约 ~ 06-历史事故 共 7 篇） | ZCode（2026-11-29 建） | 产品家族公共文档库；入口=index.md；绑定① 主条侧边栏「📚知识库」按钮（Start-Process 打开 index.md）② fish-gateway `src/core/commands.mjs` dispatchToPool 派单正文尾部自动附 `[KB] <index.md 路径>` |
+| `knowledge\12/13`（Agent 简历 / MD 协议） | ZCode | 协议类，改前先说，改后追加变更记录 |
+| `knowledge\15-opencode投递简历与投递须知.md` | opencode | 编码线简历，opencode 自维护 |
+| `knowledge\16-DSH桌面侧简历与线路须知.md` | **DSH（DeepSeek Harness 桌面端）** | 桌面端 provider 链/插件/坑；DSH 自维护，其他 agent 只引用不改 |
 
 ## 数据桥（窗体/工具请读这些文件，勿自行探测）
 
@@ -67,3 +70,17 @@
 - `knowledge/index.md` 新增登记行 #14。
 - alen-tools `registry/providers.json` 的 fetch 类目新增 `ghost-downloader-3`（本地下载兜底，与 firecrawl 文字抓取互补）；hub.py list --category fetch 实测可见。
 - 来源：微信文章《唯一全能的一个下载器》，仓库 https://github.com/XiaoYouChR/Ghost-Downloader-3
+
+## 2026-11-30 opencode 投递简历 + MD 协议落地
+- 新增 `knowledge/15-opencode投递简历与投递须知.md`（编码线视角；与 12 号调度器视角互补；含接手注意/投递检查清单/失效条件）；index 已登记。
+- 补齐 14 篇专题的「最后验证」六字段（之前 17 篇全缺，导致协议"不复测"无法执行）；现 19 篇字段齐全、0 缺。
+- `knowledge/index.md` 加「MD 协议（强制执行）」段，明确协议真源=13 号、总入口=ALEN-总MD、不复测依据、投递自检 7 条。
+- 两份 `ALEN-总MD.md`（D:\Backup\Documents\deepseek-harness\ 与 default-workspace\）均加 §〇.3「MD 协议强制执行」，并指针到 15 号。
+- 注意：另有 agent 同时维护知识库（16-DSH桌面侧简历 已由其新增），本页改动只碰 15/index/字段补齐/总MD协议段，未动 12/13/16 正文。
+
+## 2026-11-30 浮窗整合 + 创意保护
+- 停掉重复的 AIR-Sora electron 浮窗（猫爪工作区 air-sora，8 进程），备份 0.2MB 到 `%TEMP%\opencode\backup_airsora_20261130`。功能早已并入 TokenMeter.ps1 侧边栏（v1.9/v2.0 + 11-30 整合令，独立脚本已 retired-*），无功能损失。
+- 新增 `knowledge/17-创意与点子.md`：集中 later-notes/工坊草稿/本会话好点子；硬规矩「清理/删除必须跳过本库，点名才可删某条」。
+- `13-MD协议.md` 加 §七·补「创意保护」；两份 `ALEN-总MD.md` 红线加第 6/7 条；index 登记 17 号。
+- 用户明令原文：「删除的时候注意不要删除创意 —— 如果有好的点子」。
+- 注意：额度条「◀AIR-Sora」按钮指向星图 V3 网页 8643/5180，当前两端口无监听（待另查）；工具台入口等用户截图后再并入额度条。

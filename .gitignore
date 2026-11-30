@@ -38,3 +38,15 @@ gateway.log
 alen-tools/
 xianyu-cookie*.txt
 **/.config/alen-tools/
+
+# 本机工作台截图/临时图/一次性脚本: 不入库
+*.png
+float_now*.png
+stack_now*.png
+ui_now*.png
+wechat_*.png
+list_open_tasks.py
+task_redistribute.py
+wechat_collect_run.ps1
+retired-*.ps1.txt
+bindings/task-redistribute-plan.json
