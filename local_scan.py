@@ -230,6 +230,13 @@ REASON_MAP = {
     "disabled-needs-proxy": "需开 Clash(7790) 后复测",
 }
 
+# 待复测行的动作: 已知官方充值/控制台页 -> 直接打开; 其余 -> 跑 probe_models.py 复测
+# 用途: 侧边栏点任务行 = 一键到充值页或就地复测, 不用再手找入口
+ACT = {
+    "deepseek-official": ("url", "https://platform.deepseek.com/top_up"),
+    "qiniu-conatus": ("url", "https://portal.qiniu.com/"),
+}
+
 
 def reprobe_tasks():
     """生成待复测任务池: blocked/需代理线 + 3 天内到期线 + 探活失败线; 已丢弃的永不出现。"""
@@ -271,7 +278,8 @@ def reprobe_tasks():
                     important = True
             except ValueError:
                 important = True
-        out.append({"id": tid, "reason": reason, "important": important})
+        act, url = ACT.get(tid, ("probe", ""))
+        out.append({"id": tid, "reason": reason, "important": important, "act": act, "url": url})
     jsave(TASKS_F, {"updated": now.isoformat(timespec="seconds"), "tasks": out})
     say("  待复测任务 %d 条" % len(out))
     return out

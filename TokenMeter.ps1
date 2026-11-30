@@ -858,7 +858,7 @@ function Update-DrawerRows {
     foreach($t in ($tasks | Select-Object -First 5)){
       $treason = [string]$t.reason
       if([bool]$t.important){ $treason = '★重要确认 ' + $treason }
-      New-DrawerTaskRow ([string]$t.id) $treason
+      New-DrawerTaskRow ([string]$t.id) $treason ([string]$t.act) ([string]$t.url)
     }
   }
 
@@ -890,8 +890,8 @@ function New-DrawerSectionLabel([string]$txt){
   $script:drawerRowY += 22
 }
 
-# 待复测任务行: 名称 + 原因 + [忽略]/[丢弃] 两个小按钮（点击后台调 local_scan.py 后重建行）
-function New-DrawerTaskRow([string]$tid,[string]$reason){
+# 待复测任务行: 名称 + 原因 + [忽略]/[丢弃] 两个小按钮; 点行体 = 充值页/就地复测（act=url 开充值页, act=probe 跑 probe_models.py）
+function New-DrawerTaskRow([string]$tid,[string]$reason,[string]$act,[string]$url){
   $rp = New-Object System.Windows.Forms.Panel
   $rp.Size=New-Object Drawing.Size(284,22); $rp.Location=New-Object Drawing.Point(8,$script:drawerRowY)
   $rp.BackColor=[Drawing.Color]::FromArgb(32,35,42)
@@ -917,6 +917,23 @@ function New-DrawerTaskRow([string]$tid,[string]$reason){
   $bD.Font=New-Object Drawing.Font('Microsoft YaHei UI',7); $bD.Cursor='Hand'
   $bD.Add_Click({ try{ Start-Process -FilePath 'python' -ArgumentList @((Join-Path $base 'local_scan.py'),'--discard',($this.Tag),'--quiet') -WindowStyle Hidden | Out-Null; Write-Log ('reprobe discard: ' + $this.Tag); $rebuild.Start() }catch{} })
   $tipTip.SetToolTip($bD,'丢弃: 确认不要了, 永久不再出现在待复测列表')
+  $rp.Cursor='Hand'
+  $rp.Tag=@{ act=$act; url=$url }
+  $rowAct = {
+    try{
+      $tg = $this.Tag
+      if($tg -and $tg.url){ Start-Process $tg.url; Write-Log ('task open: ' + $tg.url) }
+      else{
+        $py = Join-Path $base 'probe_models.py'
+        if(Test-Path $py){ Start-Process -FilePath 'python' -ArgumentList @($py) -WindowStyle Hidden | Out-Null; Write-Log ('task reprobe: ' + $tg.act) }
+      }
+    }catch{}
+  }
+  $rp.Add_Click($rowAct)
+  $n.Add_Click($rowAct); $s.Add_Click($rowAct)
+  $n.Tag=$rp.Tag; $s.Tag=$rp.Tag; $n.Cursor='Hand'; $s.Cursor='Hand'
+  if($url){ $tipTip.SetToolTip($n,('点击打开充值/控制台页: ' + $url)) }
+  else{ $tipTip.SetToolTip($n,'点击就地复测该线路(probe_models.py)') }
   foreach($ctl in @($n,$s,$bI,$bD)){ $rp.Controls.Add($ctl) }
   $drawer.Controls.Add($rp)
   $script:drawerRowCtl += $rp
