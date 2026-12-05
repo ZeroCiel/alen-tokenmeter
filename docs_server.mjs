@@ -1,6 +1,7 @@
 // ALEN 知识库 · 局域网文档站 (docs_server.mjs)
 // 用途: 把 knowledge/ 与 ALEN 总MD 以只读网页形式搬到局域网(手机/别的机器都能看),
 //       供 agent 与用户直接开链接, 不用再翻本地文件。
+//       2026-11-24: 首页加「任务池概览」, 手机同 Wi-Fi 打开即见待办/在办/已完成数量。
 // 启动: node docs_server.mjs [--port 8802] [--host 0.0.0.0]
 // 只读: 不提供任何写操作。
 import fs from "node:fs";
@@ -11,6 +12,9 @@ const DIRS = [
   { id: "knowledge", label: "知识库", dir: "D:/Backup/Documents/deepseek-harness/knowledge" },
   { id: "alen", label: "ALEN 总MD", dir: "D:/Backup/Documents/deepseek-harness/default-workspace", only: ["ALEN-总MD.md"] },
 ];
+// 任务池服务 (taskpool-service) 的本机回环地址; 只由本服务代理, 不把 token 暴露给手机
+const TASKPOOL_BASE = "http://127.0.0.1:8770";
+const TASKPOOL_TOKEN_FILE = "C:/Users/Administrator/AppData/Roaming/app/phone-token.txt";
 const argv = process.argv.slice(2);
 const argOf = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
 const PORT = Number(argOf("--port", "8802"));
@@ -37,6 +41,24 @@ function listDocs() {
 }
 
 function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+
+// 拉任务池列表(回环+token), 失败返回 null —— 页面照常出, 只是显示「任务池离线」
+async function fetchTasks() {
+  try {
+    const token = fs.readFileSync(TASKPOOL_TOKEN_FILE, "utf8").trim();
+    const r = await fetch(`${TASKPOOL_BASE}/tasks?token=${encodeURIComponent(token)}`, { signal: AbortSignal.timeout(3000) });
+    const j = await r.json();
+    return Array.isArray(j.tasks) ? j.tasks : null;
+  } catch {
+    return null;
+  }
+}
+
+function fmtTime(ms) {
+  if (!ms) return "";
+  const d = new Date(ms);
+  return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
 
 // 极简 Markdown -> HTML（标题/粗体/行内码/代码块/列表/表格/链接/引用/分隔线）
 function md2html(md) {
@@ -96,6 +118,14 @@ pre{background:#121826;border:1px solid var(--line);border-radius:8px;padding:12
 blockquote{margin:10px 0;padding:8px 12px;border-left:3px solid var(--acc);background:#141b26;color:#c6d2e8}
 ul{padding-left:22px}hr{border:0;border-top:1px solid var(--line);margin:22px 0}
 .task{color:var(--dim);font-size:13px}.back{font-size:13px;color:var(--dim)}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:12px 0 4px}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 6px;text-align:center}
+.stat b{display:block;font-size:20px;line-height:1.2}.stat span{font-size:11.5px;color:var(--dim)}
+.plist .card{border-left:3px solid var(--line)}.plist .card.s-pending{border-left-color:#e8b64c}
+.plist .card.s-claimed{border-left-color:#6f9bff}.plist .card.s-done{border-left-color:#4cc38a}
+.plist .card.s-failed{border-left-color:#e06c6c}
+.meta{color:var(--dim);font-size:11.5px;margin-top:3px}
+@media(max-width:520px){.stats{grid-template-columns:repeat(2,1fr)}.wrap{padding:14px 12px 50px}}
 `;
 
 function page(title, body) {
@@ -104,15 +134,43 @@ function page(title, body) {
 <body><div class="wrap">${body}</div></body></html>`;
 }
 
-const server = http.createServer((req, res) => {
+const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, "http://x");
   const send = (code, html) => { res.writeHead(code, { "Content-Type": "text/html; charset=utf-8" }); res.end(html); };
 
   if (u.pathname === "/" || u.pathname === "/index.html") {
     const docs = listDocs();
+    const tasks = await fetchTasks();
     const groups = {};
     for (const d of docs) (groups[d.groupLabel] ||= []).push(d);
-    let body = `<h1>ALEN 知识库</h1><div class="sub">局域网只读 · ${docs.length} 篇 · 生成于 ${new Date().toLocaleString("zh-CN", { hour12: false })}</div>`;
+    let body = `<h1>ALEN 局域网站</h1><div class="sub">手机同 Wi-Fi 可直接看 · ${docs.length} 篇文档 · 生成于 ${new Date().toLocaleString("zh-CN", { hour12: false })}</div>`;
+
+    // 用途: 手机上一眼看到任务池还有多少活、哪些在跑、哪些已完成
+    body += `<h2>任务池</h2>`;
+    if (tasks) {
+      const cnt = (s) => tasks.filter((t) => t.status === s).length;
+      const cls = (s) => ['pending', 'claimed', 'done', 'failed'].includes(s) ? s : 'other';
+      const esc2 = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      body += `<div class=stats>`;
+      body += `<div class=stat><b>${cnt('pending')}</b><span>待领</span></div>`;
+      body += `<div class=stat><b>${cnt('claimed')}</b><span>在办</span></div>`;
+      body += `<div class=stat><b>${cnt('done')}</b><span>已完成</span></div>`;
+      body += `<div class=stat><b>${cnt('failed')}</b><span>失败</span></div>`;
+      body += `</div><div class=plist>`;
+      for (const t of tasks.slice(0, 12)) {
+        const raw = String(t.text || t.title || t.prompt || '').replace(/\s+/g, ' ').slice(0, 120);
+        body += `<div class=card s-${cls(t.status)}>`;
+        body += `<div class=n>${esc2(t.agent || '未指派')} <span class=tag>${esc2(t.status || '?')}</span></div>`;
+        body += `<div class=p>${esc2(raw || '（无正文）')}</div>`;
+        body += `<div class=meta>${fmtTime(t.createdAt || t.receivedAt)}${t.claimedAt ? ' · 领于 ' + fmtTime(t.claimedAt) : ''}</div>`;
+        body += `</div>`;
+      }
+      body += `</div><div class=sub>只显示最近 12 条，每次刷新重取。</div>`;
+    } else {
+      body += `<div class=card><div class=n>任务池离线</div><div class=p>8770 没响应（taskpool-service 未运行或 token 读不到）。下方文档照常可看。</div></div>`;
+    }
+    body += `<div class=note>用途: 在手机上看任务进度、全部知识库与总MD 文档；只读，不改任何数据。派单/领活仍用星图客户端。</div>`;
+
     for (const [label, arr] of Object.entries(groups)) {
       body += `<h2>${esc(label)}</h2>`;
       for (const d of arr) {
@@ -121,7 +179,7 @@ const server = http.createServer((req, res) => {
           <div class="p">${esc(d.purpose || "（未写用途）")}</div></a>`;
       }
     }
-    return send(200, page("ALEN 知识库", body));
+    return send(200, page("ALEN 局域网站", body));
   }
 
   if (u.pathname === "/doc") {

@@ -1,0 +1,4 @@
+@echo off
+rem ??: ???? ALEN ??????(8802, ?? 0.0.0.0), ??? Wi-Fi ???
+cd /d D:\Backup\Documents\deepseek-harness\TokenMeter
+node docs_server.mjs --port 8802 --host 0.0.0.0 >> docs_server.out.log 2>&1
