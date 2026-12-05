@@ -689,7 +689,7 @@ function New-DrawerButton([string]$text,[int]$x,[int]$y,[int]$wd,[int]$ht,$bg,$f
 }
 
 # 侧边栏 300 宽布局: 两行按钮（工作台/星图 + 摘要/重测）→ 汇总行 → 星图动态 → 异常行清单
-$drawerBtn1 = New-DrawerButton 'AIR-Sora 工作台' 8 6 138 30 $C.green ([Drawing.Color]::FromArgb(12,20,16)) $true '打开 AIR-Sora 工作台（星图 V3）· 优先本机 127.0.0.1:8643；回退手机同网 192.168.43.4:5180（手机只能看，派单口 8770 仅本机）' { Open-AirSoraWorkbench }
+$drawerBtn1 = New-DrawerButton 'AIR-Sora 工作台' 8 6 138 30 $C.green ([Drawing.Color]::FromArgb(12,20,16)) $true '打开 AIR-Sora 工作台（--desk 桌面窗口同一 App）· 优先本机 127.0.0.1:5181；回退手机同网 192.168.43.4:5180（手机只能看，派单口 8770 仅本机）' { Open-AirSoraWorkbench }
 $drawerBtn2 = New-DrawerButton '任务星图' 152 6 132 30 ([Drawing.Color]::FromArgb(46,50,58)) $C.txt $false '打开任务星图 127.0.0.1:8770/tasks' { try{ Start-Process 'http://127.0.0.1:8770/tasks'; Write-Log 'drawer: open task map' }catch{} }
 $drawerBtn3 = New-DrawerButton '任务池摘要' 8 40 138 30 ([Drawing.Color]::FromArgb(46,50,58)) $C.txt $false '打开任务池摘要页 127.0.0.1:8770/tasks' { try{ Start-Process 'http://127.0.0.1:8770/tasks' }catch{} }
 
@@ -1250,7 +1250,7 @@ $script:probeKickTimer.Add_Tick({
 })
 $script:probeKickTimer.Start()
 
-# ===== AIR-Sora 入口（优先本机星图 V3 8643, 不通回退手机同网 LAN 5180）=====
+# ===== AIR-Sora 入口（2026-12-06 整合令: 优先本机 5181(AIR-Sora --desk 工作台), 兼容旧 8643, 再回退 LAN 5180）=====
 function Test-TcpOpen([string]$h,[int]$port){
   try{
     $tc = New-Object System.Net.Sockets.TcpClient
@@ -1261,8 +1261,11 @@ function Test-TcpOpen([string]$h,[int]$port){
   }catch{ return $false }
 }
 function Open-AirSoraWorkbench {
-  if(Test-TcpOpen '127.0.0.1' 8643){
-    try{ Start-Process 'http://127.0.0.1:8643/'; Write-Log 'open air-sora: local 8643'; return }catch{}
+  # 本机 AIR-Sora 本地服务默认 5181（electron/main.cjs: PORT = AIRSORA_PORT || 5181）
+  foreach($pt in @(5181, 8643)){
+    if(Test-TcpOpen '127.0.0.1' $pt){
+      try{ Start-Process ("http://127.0.0.1:$pt/"); Write-Log ("open air-sora: local $pt"); return }catch{}
+    }
   }
   if(Test-TcpOpen '192.168.43.4' 5180){
     try{ Start-Process 'http://192.168.43.4:5180/'; Write-Log 'open air-sora: lan 5180 (派单口 8770 仅绑本机, 手机只能看不能派单)' }catch{}
@@ -1282,8 +1285,8 @@ function Open-AirSoraWorkbench {
     }catch{ Write-Log ('lan tip failed: ' + $_.Exception.Message) }
     return
   }
-  try{ Start-Process 'http://127.0.0.1:8643/' }catch{}
-  Write-Log 'open air-sora: both probes failed, opened local anyway'
+  try{ Start-Process 'http://127.0.0.1:5181/' }catch{}
+  Write-Log 'open air-sora: all probes failed, opened local 5181 anyway'
 }
 
 # ===== 侧边栏异常行渲染（与主条同源: $script:recLines 的 dot/right 即主条行数据）=====
@@ -2227,7 +2230,7 @@ function Build-Rows{
 
 $cm = New-Object System.Windows.Forms.ContextMenuStrip
 $i1=$cm.Items.Add('立即刷新');        $i1.Add_Click({ [void](Build-Rows) })
-$iAs=$cm.Items.Add('AIR-Sora 工作台'); $iAs.Add_Click({ Open-AirSoraWorkbench })   # v1.9: 优先 127.0.0.1:8643, LAN 仅作回退
+$iAs=$cm.Items.Add('AIR-Sora 工作台'); $iAs.Add_Click({ Open-AirSoraWorkbench })   # 2026-12-06: 优先本机 5181, 兼容 8643, LAN 仅作回退
 $iMap=$cm.Items.Add('任务星图');       $iMap.Add_Click({ try{ Start-Process 'http://127.0.0.1:8770/tasks'; Write-Log 'menu: open task map' }catch{} })
 $i2=$cm.Items.Add('置顶 开/关');      $i2.Add_Click({ $f.TopMost = -not $f.TopMost })
 $i5=$cm.Items.Add('全部展开');        $i5.Add_Click({ foreach($id in $script:provIds){ $script:expanded[$id]=$true }; [void](Build-Rows) })
