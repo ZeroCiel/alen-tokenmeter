@@ -2163,6 +2163,27 @@ function Build-Rows{
     }
   }
 
+  # [2026-12-06] AutoClaw 会话积分 + 当前模型行（数据源: tokens\autoclaw-credits.json 缓存, 由 ZCode 会话刷新）
+  $acFile = Join-Path $TOKDIR 'autoclaw-credits.json'
+  $ac = Read-Utf8Json $acFile
+  if($ac -and ($null -ne $ac.balance) -and ([double]$ac.balance -ge 0)){
+    try{
+      $acBal = [double]$ac.balance
+      $acModel = if($ac.model){ [string]$ac.model } else { 'Auto' }
+      $acRight = "$acModel · $([int]$acBal) 积分"
+      $acFrac = [Math]::Max(0.02, [Math]::Min(1.0, $acBal/1000.0))
+      $acFill = $C.green
+      if($acBal -le 100){ $acFill=$C.orange }
+      if($acBal -le 30){ $acFill=$C.red }
+      $acDot = [Drawing.Color]::FromArgb(186,140,255)   # AutoClaw 专属紫点
+      $acTip = "AutoClaw (ZCode) 会话积分余额`n模型: $acModel`n更新: $($ac.updated)`n刷新: ZCode 会话更新 autoclaw-credits.json 后自动生效"
+      $script:provIds += 'autoclaw'
+      New-ProviderRow 'autoclaw' 'AutoClaw' $acRight $acFrac $acDot $acFill $acTip $y $false $false $C.rowBrd
+      $script:recLines += [pscustomobject]@{ id='autoclaw'; line='autoclaw'; name='AutoClaw'; ok=($acBal -gt 0); dot=$acDot; right=$acRight }
+      $y += $ROWH + $GAP
+    }catch{ Write-Log ('autoclaw row failed: ' + $_.Exception.Message) }
+  }
+
   $contentH = [Math]::Max(0, $y)
   $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
   $maxH = [Math]::Max(200, $wa.Height - 80)
