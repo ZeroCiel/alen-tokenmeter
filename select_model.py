@@ -1,10 +1,10 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """自动挑选「可用 + 高分档 + 低延迟」的模型线路，写入本机各 agent 配置。
 
 用法:
     python select_model.py --dry          # 只看选择结果，不写任何文件
-    python select_model.py --apply        # 挑选并写入 opencode / hermes / zcode
+    python select_model.py --apply        # 挑选并写入 opencode / zcode（hermes 已弃用, 2026-12-06 移除）
     python select_model.py --apply --quiet  # 供 TokenMeter 启动时静默调用
 
 数据源: tokens/TOKENS.json (台账, model_details.usable/probe/tier)
@@ -36,19 +36,6 @@ P_SELECTED = os.path.join(TOKDIR, "selected-line.json")
 P_LOCK = os.path.join(TOKDIR, "model-lock.json")
 
 P_OPENCODE = os.environ.get("OPENCODE_CONFIG", os.path.join(HOME, ".config", "opencode", "opencode.json"))
-def _hermes_config_path():
-    # LOCALAPPDATA 在部分 shell 里为空, 回退 HOME 拼 AppData/Local; 再兜底 HERMES_HOME
-    for base in (os.environ.get("LOCALAPPDATA"),
-                 os.path.join(HOME, "AppData", "Local") if HOME else None,
-                 os.environ.get("HERMES_HOME")):
-        if base:
-            q = os.path.join(base, "hermes", "config.yaml")
-            if os.path.isfile(q):
-                return q
-    return os.path.join(os.environ.get("LOCALAPPDATA") or "", "hermes", "config.yaml")
-
-
-P_HERMES = _hermes_config_path()
 P_ZCODE = os.path.join(HOME, ".zcode", "v2", "provider_config.json")
 
 # DSH(DeepSeek Harness) 配置文件 + 额度条落地模块（同目录 dsh_sync.py）
@@ -99,28 +86,7 @@ ZCODE_PROVIDER = {
     "baizhi": "new-provider",
 }
 
-# 台账 (线路, 模型) -> hermes (provider, model)
-# hermes 的 custom provider 走 fallback_providers 里已有的 base_url；
-# magpie provider 走本机 Magpie 网关。没列出的线路视为「该 agent 不支持」。
-HERMES_MODEL = {
-    ("zhipu", "glm-4-flash"): ("custom", "glm-4-flash"),
-    ("zhipu", "glm-4.6v"): ("custom", "glm-4.6v"),
-    ("moma-deepseek", "deepseek-v4.1-flash"): ("custom", "deepseek-v4.1-flash"),
-    ("moma-deepseek", "deepseek-v4.1-flash-1017"): ("custom", "deepseek-v4.1-flash"),
-    ("moma-deepseek", "deepseek-v3.2"): ("custom", "deepseek-v4.1-flash"),
-    ("free-amd", "GLM-5.3-Flash"): ("custom", "GLM-5.3-Flash"),
-    ("free-amd", "DeepSeek-V4.1-Flash"): ("custom", "DeepSeek-V4.1-Flash"),
-    ("free-amd", "Gemma-4-31B-IT"): ("custom", "Gemma-4-31B-IT"),
-    ("tokenrouter", "deepseek/deepseek-v4.1-flash-1017-free"):
-        ("custom:tokenrouter", "deepseek/deepseek-v4.1-flash-1017-free"),
-}
-for _mid in (
-    "deepseek-v4.1-flash-free", "big-pickle", "nemotron-3.5-super-vl-free",
-    "flint-40b-free", "mimo-v2.6-flash-free", "nemotron-3.5-lightning-free",
-    "iceman-free",
-):
-    HERMES_MODEL[("magpie-zen", "opencode-zen/" + _mid)] = ("magpie", "opencode-zen/" + _mid)
-    HERMES_MODEL[("opencode-zen-builtin", _mid)] = ("magpie", "opencode-zen/" + _mid)
+# [2026-12-06 hermes 移除] HERMES_MODEL 映射、zen 免费系列动态映射与 apply_hermes() 已删；hermes 2026-11-28 弃用后不再写其配置。
 
 
 def jload(path, default=None):
@@ -381,36 +347,6 @@ def apply_opencode(best, results):
     results["opencode"] = {"ok": True, "model": model_id, "changed": changed}
 
 
-def apply_hermes(best, results):
-    p = P_HERMES
-    if not os.path.isfile(p):
-        results["hermes"] = {"ok": False, "why": "配置文件不存在: " + p}
-        return
-    target = HERMES_MODEL.get((best["line"], best["model"]))
-    if not target:
-        results["hermes"] = {"ok": False, "why": "hermes 无对应模型映射（线路不通用）"}
-        return
-    provider, model = target
-    try:
-        with open(p, "r", encoding="utf-8-sig") as f:
-            text = f.read()
-    except Exception as e:
-        results["hermes"] = {"ok": False, "why": "读取失败: " + str(e)}
-        return
-    new_text, n1 = re.subn(r"(?m)^(\s*provider:\s*)[^\s#]+(\s*#.*)?$",
-                          lambda m: m.group(1) + provider + (m.group(2) or ""), text, count=1)
-    new_text, n2 = re.subn(r"(?m)^(\s*default:\s*)[^\s#]+(\s*#.*)?$",
-                          lambda m: m.group(1) + model + (m.group(2) or ""), new_text, count=1)
-    if not (n1 and n2):
-        results["hermes"] = {"ok": False, "why": "未找到 model.provider/default 两行"}
-        return
-    if new_text != text:
-        backup(p)
-        with open(p, "w", encoding="utf-8", newline="\n") as f:
-            f.write(new_text)
-    results["hermes"] = {"ok": True, "provider": provider, "model": model}
-
-
 P_ZCODE_PENDING = os.path.join(TOKDIR, "zcode-pending.json")
 
 
@@ -524,7 +460,7 @@ def main():
             results["_skipped"] = "已锁定自动切换（model-lock.json locked=true）"
         else:
             apply_opencode(best, results)
-            apply_hermes(best, results)
+            # [2026-12-06 hermes 移除] 原 apply_hermes(best, results) 已删
             apply_zcode(best, results)
             if apply_dsh_pool:
                 apply_dsh_pool(pool, results)

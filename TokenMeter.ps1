@@ -41,7 +41,7 @@ function Read-Utf8Json([string]$p){
   }catch{ return $null }
 }
 
-# ===== 启动自动选线路（可用 + 高分档 + 低延迟，写 opencode/hermes/zcode）=====
+# ===== 启动自动选线路（可用 + 高分档 + 低延迟，写 opencode/zcode；hermes 已弃用 2026-12-06 移除）=====
 function Invoke-AutoSelect {
   $py = Join-Path $base 'select_model.py'
   if(-not (Test-Path $py)){ return }
@@ -1682,7 +1682,15 @@ function New-ProviderRow([string]$id,[string]$name,[string]$right,[double]$frac,
   $rl = New-Object System.Windows.Forms.Label
   $rl.Text=$right; $rl.AutoSize=$false; $rl.Size=New-Object Drawing.Size(183,20)   # 385 宽: 右缘 377 = W-8（原 360 宽右缘 352, 同步 +25）
   $rl.Location=New-Object Drawing.Point(194,6); $rl.ForeColor=$C.dim               # 详情右对齐, 右缘仍贴 W-8
-  $rl.Font=New-Object Drawing.Font('Microsoft YaHei UI',8.25); $rl.TextAlign='MiddleRight'
+  # 2026-12-06 排版保险: 右列超宽自动缩字号(8.25→6.5)而不是截断; 仍超则省略号
+  $fit=8.25
+  while($fit -gt 6.5){
+    $tryF = New-Object Drawing.Font('Microsoft YaHei UI',$fit)
+    if([System.Windows.Forms.TextRenderer]::MeasureText($right,$tryF).Width -le 178){ break }
+    $fit -= 0.25
+  }
+  $rl.Font=New-Object Drawing.Font('Microsoft YaHei UI',$fit); $rl.TextAlign='MiddleRight'
+  if([System.Windows.Forms.TextRenderer]::MeasureText($right,$rl.Font).Width -gt 183){ $rl.AutoEllipsis=$true }
   $rl.BackColor=[Drawing.Color]::Transparent
 
   foreach($ctl in @($ind,$dotL,$nm,$rl)){ $rp.Controls.Add($ctl) }
@@ -1818,18 +1826,13 @@ function Row-Sink($t,$lmap,$kmap){
 # 线路行右侧追加「探活延迟 + 模型数」详情（各分支都在天数/额度之后调用）
 function Add-LineDetail([string]$id,[string]$right,[int]$modelCount,$map){
   if($id -eq 'zcode-context'){ return $right }
-  $seg = @()
+  # 2026-12-06 排版重整: 右列只留状态短语+型数, 探活毫秒/通断细节下沉到悬停提示
   $k=$lineKey[$id]
   if($k -and $map -and $map.ContainsKey($k)){
     $ln=$map[$k]
-    if([bool]$ln.ok){
-      if($null -ne $ln.latency_ms){ $seg += ('{0}ms' -f [int]$ln.latency_ms) } else { $seg += '通' }
-    } else {
-      $seg += '断'
-    }
+    if(-not [bool]$ln.ok){ $right = $right + '·断' }   # 判死才标注; 通的不再拼毫秒
   }
-  if($modelCount -gt 0 -and $id -ne 'opencode-zen-builtin'){ $seg += ('{0}型' -f $modelCount) }
-  if($seg.Count -gt 0){ return ($right + '·' + ($seg -join '/')) }
+  if($modelCount -gt 0 -and $id -ne 'opencode-zen-builtin'){ $right += ('·{0}型' -f $modelCount) }
   return $right
 }
 
@@ -1923,7 +1926,7 @@ function Build-Rows{
         $remH = ($tomorrow - [DateTime]::Now).TotalHours
         $frac = [Math]::Max(0.03, [Math]::Min(1.0, $remH/24))
         $metric = $remH/24.0; $warnDef = 0.25
-        $right = ('{0}h 后重置' -f [int]$remH)
+        $right = ('{0}h后重置' -f [int]$remH)
         $ok = $true; if($lineMap.ContainsKey('amd') -and -not $lineMap['amd'].ok){ $ok=$false }
         if($ok){ $dot=$C.green; $fill=$C.green } else { $dot=$C.orange; $fill=$C.orange; $right='探活失败·'+$right }
         $tip += "`n每日 1 积分仅够最小探测, 编码活优先其他免费线"
@@ -1956,7 +1959,7 @@ function Build-Rows{
           $cacheRate=0
           if($used -gt 0 -and $zc.cache){ $cacheRate=[int][Math]::Round(100.0*([double]$zc.cache)/$used) }
           $fk = { param($n) if($n -ge 1000000){ '{0:N1}M' -f ($n/1000000.0) } elseif($n -ge 1000){ '{0:N0}K' -f ($n/1000.0) } else { [string][int64]$n } }
-          $right = ('{0}/{1} · 缓存 {2}%' -f (& $fk $used), (& $fk $win), $cacheRate)
+          $right = ('{0}/{1}·缓存{2}%' -f (& $fk $used), (& $fk $win), $cacheRate)
           if($frac -lt 0.5){ $dot=$C.green; $fill=$C.green }
           elseif($frac -lt 0.8){ $dot=$C.orange; $fill=$C.orange }
           else{ $dot=$C.red; $fill=$C.red }
@@ -1981,7 +1984,7 @@ function Build-Rows{
           $frac = [Math]::Max(0.03, [Math]::Min(1.0, $rem.TotalSeconds/$tot))
           $metric = $rem.TotalDays; $warnDef = 3
           $d = [int][Math]::Floor($rem.TotalDays); $h = $rem.Hours
-          if($d -ge 1){ $right = ('剩{0}天{1}h' -f $d,$h) } else { $right = ('剩{0}h{1}m' -f $h,$rem.Minutes) }
+          if($d -ge 1){ $right = ('剩{0}天' -f $d) } else { $right = ('剩{0}h' -f $h) }
           if($rem.TotalDays -lt 2 -or $frac -le 0.12){ $dot=$C.red; $fill=$C.red }
           elseif($frac -le 0.3){ $dot=$C.orange; $fill=$C.orange }
           else{ $dot=$C.green; $fill=$C.green }
@@ -2170,7 +2173,7 @@ function Build-Rows{
     try{
       $acBal = [double]$ac.balance
       $acModel = if($ac.model){ [string]$ac.model } else { 'Auto' }
-      $acRight = "$acModel · $([int]$acBal) 积分"
+      $acRight = "$acModel·$([int]$acBal)积分"
       $acFrac = [Math]::Max(0.02, [Math]::Min(1.0, $acBal/1000.0))
       $acFill = $C.green
       if($acBal -le 100){ $acFill=$C.orange }
@@ -2369,7 +2372,7 @@ $timer.Start()
 
 $script:timer2 = New-Object System.Windows.Forms.Timer
 $script:timer2.Interval = 25000
-$script:timer2.Add_Tick({ $script:timer2.Stop(); Start-BaizhiDailyBackground; [void](Build-Rows) })
+$script:timer2.Add_Tick({ $script:timer2.Stop(); Start-Baizhi3DayCheck; [void](Build-Rows) })   # 启动后 25s 也走「三日」节流检查
 # key 到期提醒：任一线路 expires_at 在 7 天内（或已过期）时，每天弹一次
 function Show-ExpiryReminders {
   try{
@@ -2401,10 +2404,9 @@ function Show-ExpiryReminders {
       (New-Object Text.UTF8Encoding($false)))
     Write-Log ('expiry-reminder: ' + ($due -join ' / '))
     $msg = "以下 key 快到期了，请提前换新：`n`n" + ($due -join "`n") + "`n`n"
-    $msg += "要换的三处：`n"
+    $msg += "要换的两处：`n"
     $msg += "1. opencode.json  → 对应 provider 的 options.apiKey`n"
-    $msg += "2. hermes config.yaml → 对应 base_url 那条 api_key`n"
-    $msg += "3. tokens/TOKENS.json → 该线路的 expires_at（改成新 key 的 +30 天）"
+    $msg += "2. tokens/TOKENS.json → 该线路的 expires_at（改成新 key 的 +30 天）"
     $msg += "`n`n（当天只弹这一次；到期后 select_model.py 会自动把它踢出候选）"
     [Windows.Forms.MessageBox]::Show($msg, 'ALEN 额度条 · key 到期提醒',
       [Windows.Forms.MessageBoxButtons]::OK,
@@ -2420,10 +2422,33 @@ $script:expTimer.Interval = 3600000
 $script:expTimer.Add_Tick({ Show-ExpiryReminders })
 $script:expTimer.Start()
 
-# 每 30 分钟检查一次；脚本内部按日期去重，当天成功领过会直接跳过
+# [2026-12-06] 百智云改为「每三日核查一次」：不再每30分钟发一次，只在距上次核查满3天时触发。
+# 用途: 核查百智云是否还有免费积分可领；遇登录墙/验证码由 baizhi_3day_check.ps1 写状态并弹窗告知用户。
+function Test-Baizhi3DayDue {
+  $p = Join-Path $TOKDIR 'baizhi-3day-check.json'
+  $r = Read-Utf8Json $p
+  if(-not $r -or -not $r.at){ return $true }
+  try{
+    $last = [DateTimeOffset]::Parse([string]$r.at)
+    # 注: New-TimeSpan -Start 只接受 DateTime, 传 DateTimeOffset 会抛异常重而被 catch 吞成"到期" -> 曾导致节流失效
+    $days = ([DateTimeOffset]::Now - $last).TotalDays
+    return ($days -ge 3)
+  }catch{ return $true }
+}
+function Start-Baizhi3DayCheck {
+  if(-not (Test-Baizhi3DayDue)){ Write-Log 'baizhi 3day: not due yet, skip'; return }
+  $ps3 = Join-Path $base 'baizhi_3day_check.ps1'
+  if(-not (Test-Path $ps3)){ Write-Log 'baizhi_3day_check.ps1 missing'; return }
+  try{
+    Start-Process -FilePath 'powershell' -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-STA','-WindowStyle','Hidden','-File',$ps3) -WindowStyle Hidden | Out-Null
+    Write-Log 'baizhi 3day check started (background)'
+  }catch{ Write-Log ('baizhi 3day start failed: ' + $_.Exception.Message) }
+}
+
+# 每 30 分钟检查一次；内部按三天窗口节流（baizhi_3day_check.ps1 自己写 baizhi-3day-check.json）
 $script:bzTimer = New-Object System.Windows.Forms.Timer
 $script:bzTimer.Interval = 1800000
-$script:bzTimer.Add_Tick({ Start-BaizhiDailyBackground; Invoke-ZcodePendingRetry; Invoke-WechatAlert; [void](Build-Rows) })
+$script:bzTimer.Add_Tick({ Start-Baizhi3DayCheck; Invoke-ZcodePendingRetry; Invoke-WechatAlert; [void](Build-Rows) })
 $script:bzTimer.Start()
 
 # 每 2 小时把额度条线路状态同步进 opencode.json（导入可用/删除不可用），启动时先跑一次
