@@ -99,4 +99,8 @@
 - 2026-12-07 · 22 号《AutoClaw 模型商审计》并入第 9 节「台账侧付费线路用尽」：5 条付费线移出额度条（fulu / deepseek-official / moma-deepseek / apinex / scnet-maas），补红橙判据与 §2 的关系；index 摘要同步 · 妙手
 - 2026-12-08 · 22 号新增 §10「干支支取」：十干表档位（甲付费年卡…己本地）、十二支按日取用（子 Zen / 丑 AMD / 寅 智谱 / 卯 TokenRouter / 辰 瑞智熊 / 巳 虚位 / 余六支留空），今日丙辰取辰支实测 8945ms 通过；index 摘要同步 · 妙手
 - 2026-12-08 · 22 号 §10.4 预填 12-09（丁巳）支取方案：巳为虚位，顺延午未申皆空 → 按规则回落子支 Zen 免费线；用户选"按规矩走"，不做破例 · 妙手
+## 2026-12-08 00:40 ZCode · 新增知识库 24 号软件清理工具
 
+- 知识库新增 24-软件清理工具.md（D:\Backup\Documents\deepseek-harness\knowledge\），index / MEMORY-INDEX 已登记（共 24 篇）。
+- CleanupTool.ps1 在三页签与频率算法之外，补记三处踩坑：InstallLocation 不可判残留、WScript.Shell 解 .lnk 12 个花 75 秒、系统 COM CLSID 2.2 万条勿枚举。
+- 实测 106 软件 / 157 运行库，全量扫描约 130 秒；方案四「隔离式卸载可还原」不动真文件。
