@@ -50,3 +50,8 @@ task_redistribute.py
 wechat_collect_run.ps1
 retired-*.ps1.txt
 bindings/task-redistribute-plan.json
+# CleanupTool 运行产物 (2026-12-07)
+cleanup/last-scan.json
+cleanup/cleanup.log
+cleanup/quarantine/
+cleanup/state.json

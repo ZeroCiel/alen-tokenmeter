@@ -1285,8 +1285,21 @@ function Open-AirSoraWorkbench {
     }catch{ Write-Log ('lan tip failed: ' + $_.Exception.Message) }
     return
   }
-  try{ Start-Process 'http://127.0.0.1:5181/' }catch{}
-  Write-Log 'open air-sora: all probes failed, opened local 5181 anyway'
+  # 全部端口不通：先尝试拉起 AIR-Sora 工作台进程，再等它起来后打开
+  $sora = 'C:\Users\Administrator\.meituan-catpaw\5097292384\desk_default_workspace\air-sora'
+  $exe = Join-Path $sora 'node_modules\electron\dist\electron.exe'
+  if(Test-Path $exe){
+    try{
+      Start-Process -FilePath $exe -ArgumentList ('"' + $sora + '"'),'--desk' -WorkingDirectory $sora | Out-Null
+      Write-Log 'launch air-sora: electron started'
+      for($i=0; $i -lt 15; $i++){
+        Start-Sleep -Milliseconds 800
+        if(Test-TcpOpen '127.0.0.1' 5181){ break }
+      }
+    }catch{ Write-Log ('launch air-sora failed: ' + $_.Exception.Message) }
+  }
+  try{ $u = 'http://127.0.0.1:5181/'; Start-Process $u }catch{}
+  Write-Log 'open air-sora: ensured workbench then opened local 5181'
 }
 
 # ===== 侧边栏异常行渲染（与主条同源: $script:recLines 的 dot/right 即主条行数据）=====
@@ -1682,9 +1695,9 @@ function New-ProviderRow([string]$id,[string]$name,[string]$right,[double]$frac,
   $rl = New-Object System.Windows.Forms.Label
   $rl.Text=$right; $rl.AutoSize=$false; $rl.Size=New-Object Drawing.Size(183,20)   # 385 宽: 右缘 377 = W-8（原 360 宽右缘 352, 同步 +25）
   $rl.Location=New-Object Drawing.Point(194,6); $rl.ForeColor=$C.dim               # 详情右对齐, 右缘仍贴 W-8
-  # 2026-12-06 排版保险: 右列超宽自动缩字号(8.25→6.5)而不是截断; 仍超则省略号
+  # 2026-12-07 右列可读性: 字号下限提到 8(不再缩到 6.5), 仍超则省略号
   $fit=8.25
-  while($fit -gt 6.5){
+  while($fit -gt 8.0){
     $tryF = New-Object Drawing.Font('Microsoft YaHei UI',$fit)
     if([System.Windows.Forms.TextRenderer]::MeasureText($right,$tryF).Width -le 178){ break }
     $fit -= 0.25
@@ -2083,6 +2096,7 @@ function Build-Rows{
           $usable = $provOk
           if($null -ne $m.usable){ $usable = $usable -and [bool]$m.usable }
           if($allProbeRed){ $usable = $false }   # 全红: 模型行一律按不可用(红)显示
+          if(-not $usable){ continue }   # [2026-12-07 合并] 展开时只列可用模型, 不可用/已用完/不启用不再单行占位 → 模型列表瘦身
           $q = $m.quota
           $mfrac=1.0; $mfill=$C.green; $mright='共享池'; $mrc=$C.dim
           if(-not $usable){
@@ -2261,6 +2275,19 @@ $i5=$cm.Items.Add('全部展开');        $i5.Add_Click({ foreach($id in $script
 $i6=$cm.Items.Add('全部收起');        $i6.Add_Click({ $script:expanded=@{}; [void](Build-Rows) })
 $i9=$cm.Items.Add('⚙ 设置（手写接入）…'); $i9.Add_Click({ Show-SettingsForm })
 $i3=$cm.Items.Add('打开台账目录');    $i3.Add_Click({ Start-Process explorer.exe $TOKDIR })
+# 2026-12-07: 软件清理工具入口 (CleanupTool.ps1, 扫描/隔离/还原; 方案四=卸载但保留)
+$iCl=$cm.Items.Add('🧹 软件清理（扫描/卸载）…')
+$iCl.Add_Click({
+  $ct = Join-Path $base 'CleanupTool.ps1'
+  if(Test-Path $ct){
+    try{
+      $psi = New-Object Diagnostics.ProcessStartInfo 'powershell'; $psi.Arguments = '-NoProfile -ExecutionPolicy Bypass -STA -File ' + [char]34 + $ct + [char]34; $psi.UseShellExecute = $true; [void][Diagnostics.Process]::Start($psi)
+      Write-Log 'menu: cleanup tool opened'
+    }catch{ Write-Log ('cleanup tool failed: ' + $_.Exception.Message) }
+  } else {
+    [void][Windows.Forms.MessageBox]::Show("未找到 CleanupTool.ps1`r`n预期位置: $ct", '软件清理')
+  }
+})
 $i7=$cm.Items.Add('复制推荐可用线路'); $i7.Add_Click({ try{ [Windows.Forms.Clipboard]::SetText((Get-Content (Join-Path $TOKDIR 'recommended-line.json') -Raw)) }catch{} })
 $i8=$cm.Items.Add('排序: 推荐序/自动'); $i8.Add_Click({ if($script:sortMode -eq 'auto'){ $script:sortMode='recommend' }else{ $script:sortMode='auto' }; [void](Build-Rows) })
 $i8b=$cm.Items.Add('警戒值配置（warn.json）'); $i8b.Add_Click({ try{ Start-Process notepad $WARNJSON }catch{} })
@@ -2330,6 +2357,49 @@ $i13.Add_Click({
   Write-Log ('auto-select lock=' + $new)
 })
 $i4=$cm.Items.Add('退出');            $i4.Add_Click({ $f.Close() })
+  # ---- 2026-12-07: 执行Agent自动选择（按Agent推选）+手动选择（推荐自动）----
+  $iAg=$cm.Items.Add('执行Agent · 自动选择（按Agent推选）'); $iAg.Add_Click({
+    try{
+      $best = 'opencode'; $bestOk = $false
+      try{ if(Test-Path $ROT_STATE){ $rs = Get-Content $ROT_STATE -Raw -Encoding UTF8 | ConvertFrom-Json } }catch{ $rs = $null }
+      if($rs -and $rs.executor_stats){
+        foreach($p in $rs.executor_stats.PSObject.Properties){
+          $ok = $false
+          try{ if([int64]$p.Value.last_ok_at -gt 0){ $ok = $true } }catch{}
+          if($ok){ $best = [string]$p.Name; $bestOk = $true; break }
+        }
+      }
+      if($bestOk){
+        $obj = @{ mode='auto'; agent=$best; at=[DateTimeOffset]::Now.ToString('o') }
+        [IO.File]::WriteAllText((Join-Path $TOKDIR 'agent-exec.json'), ($obj | ConvertTo-Json), (New-Object Text.UTF8Encoding($false)))
+        $script:agentExec = $best; Write-Log ('agent auto-select -> ' + $best)
+        [void](Build-Rows)
+        return
+      }
+      [Windows.Forms.MessageBox]::Show('当前无可用执行Agent（全部执行器离线/失败）','执行Agent') | Out-Null
+    }catch{ Write-Log ('agent auto-select failed: ' + $_.Exception.Message) }
+  })
+  $iAgM=$cm.Items.Add('执行Agent · 手动选择…'); $iAgM.Add_Click({
+    try{
+      $agf = New-Object System.Windows.Forms.Form
+      $agf.Text='执行Agent · 手动选择'; $agf.FormBorderStyle='FixedDialog'; $agf.StartPosition='CenterScreen'
+      $agf.Size=New-Object Drawing.Size(330,200); $agf.TopMost=$true; $agf.BackColor=[Drawing.Color]::FromArgb(24,26,31); $agf.Font=New-Object Drawing.Font('Microsoft YaHei UI',9)
+      $agLb = New-Object System.Windows.Forms.Label; $agLb.Text='选择执行Agent'; $agLb.Location=New-Object Drawing.Point(12,16); $agLb.Size=New-Object Drawing.Size(150,20); $agLb.ForeColor=[Drawing.Color]::FromArgb(154,160,168); $agf.Controls.Add($agLb)
+      $agCb = New-Object System.Windows.Forms.ComboBox; $agCb.DropDownStyle='DropDownList'; $agCb.Location=New-Object Drawing.Point(12,44); $agCb.Size=New-Object Drawing.Size(150,24); $agCb.BackColor=[Drawing.Color]::FromArgb(32,35,42); $agCb.ForeColor=[Drawing.Color]::FromArgb(232,232,232)
+      foreach($aEnt in @('opencode','hermes','zcode','微信Agent')){ $agCb.Items.Add([string]$aEnt) }
+      $agCb.SelectedIndex = 0
+      $agOk = New-Object System.Windows.Forms.Button; $agOk.Text='确定'; $agOk.Location=New-Object Drawing.Point(12,92); $agOk.Size=New-Object Drawing.Size(60,26); $agOk.BackColor=[Drawing.Color]::FromArgb(61,220,132); $agOk.ForeColor=[Drawing.Color]::FromArgb(12,20,16); $agOk.FlatStyle='Flat'; $agOk.Add_Click({
+        $pick = [string]$agCb.Text
+        $obj = @{ mode='manual'; agent=$pick; at=[DateTimeOffset]::Now.ToString('o') }
+        [IO.File]::WriteAllText((Join-Path $TOKDIR 'agent-exec.json'), ($obj | ConvertTo-Json), (New-Object Text.UTF8Encoding($false)))
+        $script:agentExec = $pick; Write-Log ('agent manual-select -> ' + $pick)
+        $agf.Close(); [void](Build-Rows)
+      })
+      $agCn = New-Object System.Windows.Forms.Button; $agCn.Text='取消'; $agCn.Location=New-Object Drawing.Point(92,92); $agCn.Size=New-Object Drawing.Size(60,26); $agCn.BackColor=[Drawing.Color]::FromArgb(46,50,58); $agCn.ForeColor=[Drawing.Color]::FromArgb(232,232,232); $agCn.FlatStyle='Flat'; $agCn.Add_Click({ $agf.Close() })
+      $agf.Controls.AddRange(@($agLb,$agCb,$agOk,$agCn))
+      $null = $agf.ShowDialog(); $agf.Dispose()
+    }catch{ Write-Log ('agent pick failed: ' + $_.Exception.Message) }
+  })
 $f.ContextMenuStrip = $cm
 $list.ContextMenuStrip = $cm
 
