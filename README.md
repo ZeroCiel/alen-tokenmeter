@@ -1,4 +1,4 @@
-# ALEN 额度条 · TokenMeter
+﻿# ALEN 额度条 · TokenMeter
 
 Windows 桌面悬浮条：把各条免费/付费模型线路的**剩余额度、剩余时间、探活状态**压成一根根小进度条，
 常驻屏幕右下角，一眼看完。零依赖，纯 PowerShell 5.1 + WinForms。
@@ -262,3 +262,23 @@ python select_model.py --apply --no-live   # 只用台账快照（快）
 ## License
 
 MIT
+
+
+## 卸载（Uninstall.ps1 · 2026-12-12）
+
+完整卸载器：停止相关进程 → 移除开机启动项 → 备份 → 删除程序目录与数据目录。
+
+```powershell
+# 1) 预览（默认，不改动任何东西）——先看会删什么
+powershell -NoProfile -ExecutionPolicy Bypass -STA -File .\Uninstall.ps1
+
+# 2) 确认无误后，真正执行删除
+powershell -NoProfile -ExecutionPolicy Bypass -STA -File .\Uninstall.ps1 -Confirm
+
+# 可选：-KeepData 只删程序目录、保留 tokens 数据；-NoBackup 跳过备份（不推荐）
+```
+
+- **默认 DryRun**：不加 `-Confirm` 只预览、零改动；必须显式 `-Confirm` 才真删。
+- **可回滚**：执行前把程序目录与数据目录完整备份到 `%TEMP%\opencode\backup_tokenmeter_*`（含 .git 历史与未提交改动）；报告与日志也在该目录。
+- **注意**：`tokens` 数据目录里混有 DSH/opencode 共享文件（dsh_sync.py、DSH-BRIDGE.md 等），会一并删除，可从备份恢复；只想删额度条本体就用 `-KeepData`。
+- 铁律照旧：UTF-8 BOM、`-STA`、单实例互斥锁 `ALENTokenMeterUninstallMutex`（卸载器运行前请先 `stop.ps1` 停额度条）。

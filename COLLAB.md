@@ -104,3 +104,14 @@
 - 知识库新增 24-软件清理工具.md（D:\Backup\Documents\deepseek-harness\knowledge\），index / MEMORY-INDEX 已登记（共 24 篇）。
 - CleanupTool.ps1 在三页签与频率算法之外，补记三处踩坑：InstallLocation 不可判残留、WScript.Shell 解 .lnk 12 个花 75 秒、系统 COM CLSID 2.2 万条勿枚举。
 - 实测 106 软件 / 157 运行库，全量扫描约 130 秒；方案四「隔离式卸载可还原」不动真文件。
+
+
+## 2026-12-12 · 卸载能力（计划二）交付
+
+- 新增 `Uninstall.ps1`（完整卸载，UTF-8 BOM / -STA / 互斥锁 ALENTokenMeterUninstallMutex）。
+- 默认 DryRun 预览（零改动）；`-Confirm` 才真删；`-KeepData` 保留数据；`-NoBackup` 跳过备份。
+- 流程：停相关进程（自动排除自身/父进程，已修自杀 bug）→ 删开机启动项（alen-docs-lan.vbs）→ 备份 → 删程序目录 + tokens 数据目录。
+- 备份：程序/数据完整备份到 `%TEMP%\opencode\backup_tokenmeter_{app,data}_*`（含 .git 与未提交改动）；另有前置整目录备份 `backup_tokenmeter_before_uninstall_20261212-000100`。
+- 验证：Parse OK；DryRun 命中 2 服务进程(8802 docs / 8801 web_meter)、1 启动项、369 文件/5.69MB + 167 文件/3.35MB；自身排除已验证。
+- 边界：`tokens` 目录含 DSH/opencode 共享文件（dsh_sync.py、DSH-BRIDGE.md 等），一并删除但可回滚；提醒用 -KeepData 只删本体。
+- README.md 增「卸载」段。**未执行 -Confirm 真删**（用户确认采用完整卸载档，但未要求此刻立即执行；真删一条命令即可）。
