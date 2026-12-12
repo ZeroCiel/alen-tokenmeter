@@ -15,6 +15,7 @@ Add-Type -AssemblyName System.Drawing
 
 $base = Split-Path -Parent $MyInvocation.MyCommand.Path
 $log  = Join-Path $base 'tokenmeter.log'
+. (Join-Path $base 'ui-right-popup.ps1')   # 2026-12-08 右侧弹窗（取代居中 MessageBox）
 function Write-Log([string]$m){ try{ "$([DateTime]::Now.ToString('yyyy-MM-dd HH:mm:ss')) $m" | Out-File -FilePath $log -Append -Encoding UTF8 }catch{} }
 
 $TOKDIR  = if($env:TOKENS_DIR){ $env:TOKENS_DIR } else { 'D:\Backup\Documents\deepseek-harness\default-workspace\tokens' }
@@ -369,7 +370,7 @@ $C = @{
   mrowBrd=[Drawing.Color]::FromArgb(86,94,106)
 }
 
-$W=385; $HDR=40; $ROWH=32; $MODELH=24; $GAP=4   # 2026-11-29: 360→385（用户裁定加长；$ROWW 自动跟随）
+$W=448; $HDR=40; $ROWH=32; $MODELH=24; $GAP=4   # 2026-11-29: 360→385; 2026-12-12: 385→440→448 长进度条(110px)+整体右移8
 $ROWX=8; $ROWW=$W-20
 
 Invoke-AutoSelect
@@ -1673,7 +1674,7 @@ function New-ProviderRow([string]$id,[string]$name,[string]$right,[double]$frac,
   $rp = New-Object System.Windows.Forms.Panel
   $rp.Size=New-Object Drawing.Size($ROWW,$ROWH); $rp.Location=New-Object Drawing.Point($ROWX,$y)
   $rp.Name = 'row-' + [string]$id
-  Set-RowSkin $rp $frac $fillC 132 12 56 8 $dotC   # 进度条缩短到 132~188, 给右侧详情栏让位
+  Set-RowSkin $rp $frac $fillC 140 12 110 8 $dotC   # 2026-12-12: 56→110 长进度条, 起点 132→140 右移8 (140~250), 右侧从 254 起
 
   $ind = New-Object System.Windows.Forms.Label
   $ind.Text = if($expandable){ if($expanded){'▾'}else{'▸'} } else {''}
@@ -1693,17 +1694,17 @@ function New-ProviderRow([string]$id,[string]$name,[string]$right,[double]$frac,
 
 
   $rl = New-Object System.Windows.Forms.Label
-  $rl.Text=$right; $rl.AutoSize=$false; $rl.Size=New-Object Drawing.Size(183,20)   # 385 宽: 右缘 377 = W-8（原 360 宽右缘 352, 同步 +25）
-  $rl.Location=New-Object Drawing.Point(194,6); $rl.ForeColor=$C.dim               # 详情右对齐, 右缘仍贴 W-8
+  $rl.Text=$right; $rl.AutoSize=$false; $rl.Size=New-Object Drawing.Size(131,20)   # 448 宽: 254~385, 右缘 385 = W-8
+  $rl.Location=New-Object Drawing.Point(254,6); $rl.ForeColor=$C.dim               # 详情右对齐, 右缘仍贴 W-8
   # 2026-12-07 右列可读性: 字号下限提到 8(不再缩到 6.5), 仍超则省略号
   $fit=8.25
   while($fit -gt 8.0){
     $tryF = New-Object Drawing.Font('Microsoft YaHei UI',$fit)
-    if([System.Windows.Forms.TextRenderer]::MeasureText($right,$tryF).Width -le 178){ break }
+    if([System.Windows.Forms.TextRenderer]::MeasureText($right,$tryF).Width -le 125){ break }
     $fit -= 0.25
   }
   $rl.Font=New-Object Drawing.Font('Microsoft YaHei UI',$fit); $rl.TextAlign='MiddleRight'
-  if([System.Windows.Forms.TextRenderer]::MeasureText($right,$rl.Font).Width -gt 183){ $rl.AutoEllipsis=$true }
+  if([System.Windows.Forms.TextRenderer]::MeasureText($right,$rl.Font).Width -gt 131){ $rl.AutoEllipsis=$true }
   $rl.BackColor=[Drawing.Color]::Transparent
 
   foreach($ctl in @($ind,$dotL,$nm,$rl)){ $rp.Controls.Add($ctl) }
@@ -2196,6 +2197,7 @@ function Build-Rows{
       $acTip = "AutoClaw (ZCode) 会话积分余额`n模型: $acModel`n更新: $($ac.updated)`n刷新: ZCode 会话更新 autoclaw-credits.json 后自动生效"
       $script:provIds += 'autoclaw'
       New-ProviderRow 'autoclaw' 'AutoClaw' $acRight $acFrac $acDot $acFill $acTip $y $false $false $C.rowBrd
+      $n++   # 2026-12-12: AutoClaw 行原本漏计数，导致标题「N 条线」比实际少 1
       $script:recLines += [pscustomobject]@{ id='autoclaw'; line='autoclaw'; name='AutoClaw'; ok=($acBal -gt 0); dot=$acDot; right=$acRight }
       $y += $ROWH + $GAP
     }catch{ Write-Log ('autoclaw row failed: ' + $_.Exception.Message) }
@@ -2478,9 +2480,7 @@ function Show-ExpiryReminders {
     $msg += "1. opencode.json  → 对应 provider 的 options.apiKey`n"
     $msg += "2. tokens/TOKENS.json → 该线路的 expires_at（改成新 key 的 +30 天）"
     $msg += "`n`n（当天只弹这一次；到期后 select_model.py 会自动把它踢出候选）"
-    [Windows.Forms.MessageBox]::Show($msg, 'ALEN 额度条 · key 到期提醒',
-      [Windows.Forms.MessageBoxButtons]::OK,
-      [Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+    Show-RightPopup -Title 'ALEN 额度条 · key 到期提醒' -Message $msg -Kind warn
   }catch{ Write-Log ('expiry-reminder failed: ' + $_.Exception.Message) }
 }
 

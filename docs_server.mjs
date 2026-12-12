@@ -2,6 +2,7 @@
 // 用途: 把 knowledge/ 与 ALEN 总MD 以只读网页形式搬到局域网(手机/别的机器都能看),
 //       供 agent 与用户直接开链接, 不用再翻本地文件。
 //       2026-11-24: 首页加「任务池概览」, 手机同 Wi-Fi 打开即见待办/在办/已完成数量。
+//       2026-12-09: 新增「最近报告 / 报告存档」分组(按修改时间倒序, 新的在前), 交付报告手机可读。
 // 启动: node docs_server.mjs [--port 8802] [--host 0.0.0.0]
 // 只读: 不提供任何写操作。
 import fs from "node:fs";
@@ -9,8 +10,23 @@ import http from "node:http";
 import path from "node:path";
 
 const DIRS = [
-  { id: "knowledge", label: "知识库", dir: "D:/Backup/Documents/deepseek-harness/knowledge" },
+  // 交付/调研类单篇报告(工作区), byDate = 卡片按修改时间倒序
+  {
+    id: "reports",
+    label: "最近报告",
+    dir: "D:/Backup/Documents/deepseek-harness/default-workspace",
+    only: [
+      "FINAL-PLAN-2026-12-07.md",
+      "MULTI-AGENT-ORCHESTRATION-RESEARCH-2026-12-07.md",
+      "WORK-CREDIT-MULTI-AGENT-ORCHESTRATION-2026-12-07.md",
+      "_quota_team_final.md",
+    ],
+    byDate: true,
+  },
+  // 存档报告(知识库归档目录)
+  { id: "reports-archive", label: "报告存档", dir: "D:/Backup/Documents/deepseek-harness/knowledge/_archive/reports-20261207", byDate: true },
   { id: "alen", label: "ALEN 总MD", dir: "D:/Backup/Documents/deepseek-harness/default-workspace", only: ["ALEN-总MD.md"] },
+  { id: "knowledge", label: "知识库", dir: "D:/Backup/Documents/deepseek-harness/knowledge" },
 ];
 // 任务池服务 (taskpool-service) 的本机回环地址; 只由本服务代理, 不把 token 暴露给手机
 const TASKPOOL_BASE = "http://127.0.0.1:8770";
@@ -32,12 +48,20 @@ function listDocs() {
       const p = path.join(g.dir, f.name);
       let text = "";
       try { text = fs.readFileSync(p, "utf8"); } catch { continue; }
-      const purpose = (text.match(/>\s*\*\*用途\*\*[:：]\s*(.+)/) || [])[1] || "";
+      let purpose = (text.match(/>\s*\*\*用途\*\*[:：]\s*(.+)/) || [])[1] || "";
+      // 报告类文档没有「用途」行: 兜底取首段引用(> 开头)或首个标题, 列表页才有得看
+      if (!purpose) {
+        purpose = (text.match(/^>\s*(.+)$/m) || [])[1] || (text.match(/^#\s+(.+)$/m) || [])[1] || "";
+      }
       const verified = (text.match(/>\s*\*\*最后验证\*\*[:：]\s*(.+)/) || [])[1] || "";
-      out.push({ group: g.id, groupLabel: g.label, name: f.name, purpose: purpose.trim(), verified: verified.trim(), mtime: fs.statSync(p).mtime });
+      out.push({ group: g.id, groupLabel: g.label, name: f.name, purpose: purpose.trim(), verified: verified.trim(), byDate: !!g.byDate, mtime: fs.statSync(p).mtime });
     }
   }
-  return out.sort((a, b) => a.group.localeCompare(b.group) || a.name.localeCompare(b.name));
+  // 分组顺序按 DIRS 声明; 组内: byDate 按修改时间倒序(新报告在前), 其余按文件名
+  const order = new Map(DIRS.map((g, i) => [g.id, i]));
+  return out.sort((a, b) =>
+    (order.get(a.group) ?? 99) - (order.get(b.group) ?? 99) ||
+    (a.byDate && b.byDate ? b.mtime - a.mtime : a.name.localeCompare(b.name)));
 }
 
 function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
@@ -174,8 +198,9 @@ const server = http.createServer(async (req, res) => {
     for (const [label, arr] of Object.entries(groups)) {
       body += `<h2>${esc(label)}</h2>`;
       for (const d of arr) {
+        const dateTag = d.byDate ? `<span class="tag">${fmtTime(d.mtime)}</span>` : "";
         body += `<a class="card" href="/doc?g=${encodeURIComponent(d.group)}&n=${encodeURIComponent(d.name)}">
-          <div class="n">${esc(d.name.replace(/\.md$/, ""))}${d.verified ? `<span class="tag">验证 ${esc(d.verified)}</span>` : ""}</div>
+          <div class="n">${esc(d.name.replace(/\.md$/, ""))}${dateTag}${d.verified ? `<span class="tag">验证 ${esc(d.verified)}</span>` : ""}</div>
           <div class="p">${esc(d.purpose || "（未写用途）")}</div></a>`;
       }
     }
