@@ -1,0 +1,148 @@
+{
+  "_comment": "ALEN token meter shared UI tokens. Source of truth for color + geometry on BOTH the WinForms desktop bar (TokenMeter.ps1) and the web bar (web_meter.mjs). Change here, both follow.",
+  "_updated": "2026-12-12",
+  "color": {
+    "bg": [
+      22,
+      24,
+      29
+    ],
+    "row": [
+      30,
+      33,
+      39
+    ],
+    "mrow": [
+      26,
+      28,
+      33
+    ],
+    "track": [
+      45,
+      49,
+      58
+    ],
+    "txt": [
+      232,
+      232,
+      232
+    ],
+    "dim": [
+      154,
+      160,
+      168
+    ],
+    "green": [
+      61,
+      220,
+      132
+    ],
+    "orange": [
+      255,
+      179,
+      0
+    ],
+    "red": [
+      255,
+      82,
+      82
+    ],
+    "gray": [
+      107,
+      112,
+      120
+    ],
+    "rowBrd": [
+      61,
+      220,
+      132
+    ],
+    "mrowBrd": [
+      86,
+      94,
+      106
+    ],
+    "cardBg": [
+      35,
+      39,
+      48
+    ],
+    "cardBrd": [
+      44,
+      49,
+      59
+    ],
+    "barSlot": [
+      16,
+      18,
+      22
+    ],
+    "barTick": [
+      58,
+      64,
+      74
+    ],
+    "barEdge": [
+      70,
+      76,
+      86
+    ],
+    "barGloss": [
+      90,
+      255,
+      255,
+      255
+    ],
+    "frameBrd": [
+      42,
+      47,
+      56
+    ]
+  },
+  "geometry": {
+    "panelW": 448,
+    "hdr": 40,
+    "rowH": 32,
+    "modelH": 24,
+    "gap": 4,
+    "rowX": 8,
+    "cardRadius": 6,
+    "stateBarW": 3,
+    "stateBarInset": 3,
+    "barX": 140,
+    "barY": 12,
+    "barW": 110,
+    "barH": 8,
+    "nameX": 30,
+    "nameY": 6,
+    "nameW": 98,
+    "nameH": 20,
+    "rightX": 254,
+    "rightY": 6,
+    "rightW": 131,
+    "rightInset": 8
+  },
+  "typography": {
+    "family": "Microsoft YaHei UI",
+    "fitStart": 8.25,
+    "fitFloor": 8.0,
+    "fitMeasure": 125,
+    "ellipsisAt": 131
+  },
+  "web": {
+    "_comment": "Web bar is responsive: geometry above is a desktop reference, not a hard pixel lock. Web keeps the same color, rhythm and metrics but scales to viewport.",
+    "layout": "responsive",
+    "maxWidth": 620,
+    "minRowH": 30,
+    "barFlexMin": 72,
+    "radius": 6,
+    "gap": 4
+  },
+  "expiryWindow": {
+    "_comment": "Per-line billing window start, mirrors $winStart in TokenMeter.ps1. frac = (expires_at - now) / (expires_at - winStart[id]). Lines not listed fall back to 'now' as window start (frac becomes 1.0 until expiry).",
+    "moma-deepseek": "2026-11-24T00:00:00+08:00",
+    "qiniu-conatus": "2026-10-24T00:00:00+08:00",
+    "scnet-tokenplan": "2026-11-24T22:51:00+08:00",
+    "gitcode-codingplan": "2026-11-25T18:38:00+08:00"
+  }
+}

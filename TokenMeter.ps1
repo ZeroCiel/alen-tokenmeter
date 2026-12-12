@@ -1,5 +1,5 @@
 ﻿param([switch]$Query,[switch]$Settings)
-﻿# ALEN TokenMeter 额度条 v2.0 —— v2.0(2026-11-29): 主条加宽 385px; AIR-Sora 顶部抽屉改「向左展开侧边栏」
+# ALEN TokenMeter 额度条 v2.0 —— v2.0(2026-11-29): 主条加宽 385px; AIR-Sora 顶部抽屉改「向左展开侧边栏」
 #                            （右缘锚定/横向动画/◀▶换向/按钮 hover; ScheduleFloat/TaskPoolFloat 浮动窗退役,
 #                              活信息并入 AirSoraPanel 状态条; 提示仅保留 ◀AIR-Sora 按钮变色）
 #                            v1.9: AIR-Sora 顶部延伸抽屉(并入主条窗体, 取代独立异常提醒悬浮窗; 数据与主条同源)
@@ -355,22 +355,47 @@ $winStart = @{
   'gitcode-codingplan' = [DateTimeOffset]'2026-11-25T18:38:00+08:00'
 }
 
+# ---- shared UI tokens (ui-tokens.json) : single source for color + geometry, shared with web_meter.mjs ----
+$script:TOKENS_PATH = Join-Path $PSScriptRoot 'ui-tokens.json'
+$script:UI = $null
+try {
+  if(Test-Path $script:TOKENS_PATH){
+    $script:UI = Get-Content $script:TOKENS_PATH -Raw -Encoding UTF8 | ConvertFrom-Json
+  }
+}catch{ }
+function Get-UIColor([string]$k,[int]$r,[int]$g,[int]$b){
+  # token value is [r,g,b]; fall back to the hardcoded default when tokens are missing
+  try{
+    if($script:UI -and $script:UI.color -and $script:UI.color.$k){
+      $v = $script:UI.color.$k
+      return [Drawing.Color]::FromArgb([int]$v[0],[int]$v[1],[int]$v[2])
+    }
+  }catch{ }
+  return [Drawing.Color]::FromArgb($r,$g,$b)
+}
+function Get-UINum([string]$k,[int]$d){
+  try{
+    if($script:UI -and $script:UI.geometry -and $null -ne $script:UI.geometry.$k){ return [int]$script:UI.geometry.$k }
+  }catch{ }
+  return $d
+}
 $C = @{
-  bg    = [Drawing.Color]::FromArgb(22,24,29)
-  row   = [Drawing.Color]::FromArgb(30,33,39)
-  mrow  = [Drawing.Color]::FromArgb(26,28,33)
-  track = [Drawing.Color]::FromArgb(45,49,58)
-  txt   = [Drawing.Color]::FromArgb(232,232,232)
-  dim   = [Drawing.Color]::FromArgb(154,160,168)
-  green = [Drawing.Color]::FromArgb(61,220,132)
-  orange= [Drawing.Color]::FromArgb(255,179,0)
-  red   = [Drawing.Color]::FromArgb(255,82,82)
-  gray  = [Drawing.Color]::FromArgb(107,112,120)
-  rowBrd= [Drawing.Color]::FromArgb(61,220,132)
-  mrowBrd=[Drawing.Color]::FromArgb(86,94,106)
+  bg     = Get-UIColor 'bg'      22 24 29
+  row    = Get-UIColor 'row'     30 33 39
+  mrow   = Get-UIColor 'mrow'    26 28 33
+  track  = Get-UIColor 'track'   45 49 58
+  txt    = Get-UIColor 'txt'     232 232 232
+  dim    = Get-UIColor 'dim'     154 160 168
+  green  = Get-UIColor 'green'   61 220 132
+  orange = Get-UIColor 'orange'  255 179 0
+  red    = Get-UIColor 'red'     255 82 82
+  gray   = Get-UIColor 'gray'    107 112 120
+  rowBrd = Get-UIColor 'rowBrd'  61 220 132
+  mrowBrd= Get-UIColor 'mrowBrd' 86 94 106
 }
 
-$W=448; $HDR=40; $ROWH=32; $MODELH=24; $GAP=4   # 2026-11-29: 360→385; 2026-12-12: 385→440→448 长进度条(110px)+整体右移8
+$W=Get-UINum 'panelW' 448; $HDR=Get-UINum 'hdr' 40; $ROWH=Get-UINum 'rowH' 32; $MODELH=Get-UINum 'modelH' 24; $GAP=Get-UINum 'gap' 4
+   # 2026-12-12: geometry now comes from ui-tokens.json (shared with web bar); fallbacks = current values
 $ROWX=8; $ROWW=$W-20
 
 Invoke-AutoSelect
@@ -405,6 +430,22 @@ $sub.Location=New-Object Drawing.Point($subX,11)
 $sub.ForeColor=$C.dim; $sub.Font=New-Object Drawing.Font('Microsoft YaHei UI',8.25)
 $sub.TextAlign='MiddleRight'; $sub.BackColor=[Drawing.Color]::Transparent
 $f.Controls.Add($sub)
+
+# 2026-12-12: 网页版入口。用途: 桌面端一键打开 http://127.0.0.1:8801/ 网页版额度条, 不用记端口。
+# 位置: 标题右侧 124~246 的空白区, 不与 $sub(246~358) 和 $hdrBtn(362~440) 重叠。
+$script:webBtn = New-Object System.Windows.Forms.Button
+$script:webBtn.Text='网页'
+$script:webBtn.AutoSize=$false
+$script:webBtn.Size=New-Object Drawing.Size(52,22)
+$script:webBtn.Location=New-Object Drawing.Point((Get-UINum 'webBtnX' 150),9)
+$script:webBtn.FlatStyle='Flat'; $script:webBtn.FlatAppearance.BorderSize=0
+$script:webBtn.BackColor=[Drawing.Color]::FromArgb(40,44,52)
+$script:webBtn.ForeColor=[Drawing.Color]::FromArgb(150,165,190)
+$script:webBtn.Font=New-Object Drawing.Font('Microsoft YaHei UI',7.5)
+$script:webBtn.Cursor='Hand'
+$script:webBtn.Add_Click({ try{ Start-Process 'http://127.0.0.1:8801/' }catch{ } })
+$tipTip.SetToolTip($script:webBtn,'打开网页版额度条 (http://127.0.0.1:8801/) —— 手机/局域网也能看')
+$f.Controls.Add($script:webBtn)
 
 # 百智每日领积分小控件（v1.7.0: 从标题栏移到百智云行内, 仅当日未领时出现）
 $script:bzRowY = -1
@@ -907,6 +948,7 @@ $drawer.Controls.Add($wbAgCap)
 
 $script:wbAssign = '*'
 $script:wbAgBtns = @()
+$script:wbAgTag = @{}   # Button -> 备用值 (Tag2 替代品)
 function Add-WbAgentBtn([string]$disp,[string]$val,[int]$x,[int]$y,[int]$w){
   $b = New-Object System.Windows.Forms.Button
   $b.Text=$disp; $b.Tag=$val
@@ -914,15 +956,15 @@ function Add-WbAgentBtn([string]$disp,[string]$val,[int]$x,[int]$y,[int]$w){
   $b.FlatStyle='Flat'; $b.FlatAppearance.BorderColor=[Drawing.Color]::FromArgb(120,170,220); $b.FlatAppearance.BorderSize=1
   $b.BackColor=[Drawing.Color]::FromArgb(46,50,58); $b.ForeColor=[Drawing.Color]::FromArgb(232,232,232)
   $b.Font=New-Object Drawing.Font('Microsoft YaHei UI',7.5); $b.Cursor='Hand'
-  $b.Tag2=$val
-  $b.Add_Click({ try{ $script:wbAssign = [string]$this.Tag2; Style-WbAgentButtons }catch{} })
+  $script:wbAgTag[$b] = $val   # 2026-12-12: Button 无 Tag2 属性, 改用哈希表存备用值
+  $b.Add_Click({ try{ $script:wbAssign = [string]$script:wbAgTag[$this]; Style-WbAgentButtons }catch{} })
   $drawer.Controls.Add($b)
   $script:wbAgBtns += $b
 }
 function Style-WbAgentButtons {
   foreach($b in $script:wbAgBtns){
     try{
-      if([string]$b.Tag2 -eq $script:wbAssign){ $b.BackColor=[Drawing.Color]::FromArgb(52,80,120); $b.ForeColor=[Drawing.Color]::FromArgb(124,156,255) }
+      if([string]$script:wbAgTag[$b] -eq $script:wbAssign){ $b.BackColor=[Drawing.Color]::FromArgb(52,80,120); $b.ForeColor=[Drawing.Color]::FromArgb(124,156,255) }
       else{ $b.BackColor=[Drawing.Color]::FromArgb(46,50,58); $b.ForeColor=[Drawing.Color]::FromArgb(232,232,232) }
     }catch{}
   }
@@ -1494,6 +1536,7 @@ function Set-SidebarGeometry([int]$p){
   $drawer.Size = New-Object Drawing.Size($p, $f.Height)
   $title.Location   = New-Object Drawing.Point((12 + $p), 9)
   $sub.Location     = New-Object Drawing.Point(($script:subX + $p), 11)
+  if($script:webBtn){ $script:webBtn.Location = New-Object Drawing.Point(((Get-UINum 'webBtnX' 150) + $p), 9) }
   $hdrBtn.Location  = New-Object Drawing.Point(($W - 86 + $p), 9)
   $list.Location    = New-Object Drawing.Point($p, $HDR)
   $drawer.BringToFront()
@@ -1674,7 +1717,7 @@ function New-ProviderRow([string]$id,[string]$name,[string]$right,[double]$frac,
   $rp = New-Object System.Windows.Forms.Panel
   $rp.Size=New-Object Drawing.Size($ROWW,$ROWH); $rp.Location=New-Object Drawing.Point($ROWX,$y)
   $rp.Name = 'row-' + [string]$id
-  Set-RowSkin $rp $frac $fillC 140 12 110 8 $dotC   # 2026-12-12: 56→110 长进度条, 起点 132→140 右移8 (140~250), 右侧从 254 起
+  Set-RowSkin $rp $frac $fillC (Get-UINum 'barX' 140) (Get-UINum 'barY' 12) (Get-UINum 'barW' 110) (Get-UINum 'barH' 8) $dotC   # 2026-12-12: geometry from ui-tokens.json
 
   $ind = New-Object System.Windows.Forms.Label
   $ind.Text = if($expandable){ if($expanded){'▾'}else{'▸'} } else {''}
@@ -1688,14 +1731,14 @@ function New-ProviderRow([string]$id,[string]$name,[string]$right,[double]$frac,
   $dotL.BackColor=$dotC
 
   $nm = New-Object System.Windows.Forms.Label
-  $nm.Text=$name; $nm.AutoSize=$false; $nm.Size=New-Object Drawing.Size(98,20)
-  $nm.Location=New-Object Drawing.Point(30,6); $nm.ForeColor=$C.txt
+  $nm.Text=$name; $nm.AutoSize=$false; $nm.Size=New-Object Drawing.Size((Get-UINum 'nameW' 98),(Get-UINum 'nameH' 20))
+  $nm.Location=New-Object Drawing.Point((Get-UINum 'nameX' 30),(Get-UINum 'nameY' 6)); $nm.ForeColor=$C.txt
   $nm.Font=New-Object Drawing.Font('Microsoft YaHei UI',9); $nm.BackColor=[Drawing.Color]::Transparent
 
 
   $rl = New-Object System.Windows.Forms.Label
-  $rl.Text=$right; $rl.AutoSize=$false; $rl.Size=New-Object Drawing.Size(131,20)   # 448 宽: 254~385, 右缘 385 = W-8
-  $rl.Location=New-Object Drawing.Point(254,6); $rl.ForeColor=$C.dim               # 详情右对齐, 右缘仍贴 W-8
+  $rl.Text=$right; $rl.AutoSize=$false; $rl.Size=New-Object Drawing.Size((Get-UINum 'rightW' 131),(Get-UINum 'nameH' 20))
+  $rl.Location=New-Object Drawing.Point((Get-UINum 'rightX' 254),(Get-UINum 'rightY' 6)); $rl.ForeColor=$C.dim
   # 2026-12-07 右列可读性: 字号下限提到 8(不再缩到 6.5), 仍超则省略号
   $fit=8.25
   while($fit -gt 8.0){
@@ -2223,10 +2266,13 @@ function Build-Rows{
     $sub.Location    = New-Object Drawing.Point(($script:subX + $script:SBW), 11)
     $hdrBtn.Location = New-Object Drawing.Point(($W - 86 + $script:SBW), 9)
     $list.Location   = New-Object Drawing.Point($script:SBW, $HDR)
+    # 2026-12-12: 展开侧边栏时隐藏「网页」按钮, 不让它被合并进右侧面板
+    if($script:webBtn){ $script:webBtn.Visible = $false }
   }else{
     $f.Location = New-Object Drawing.Point(($wa.Right - $W - 8), ($wa.Bottom - $f.Height - 8))
     $title.Location  = New-Object Drawing.Point(12, 9)
     $sub.Location    = New-Object Drawing.Point($script:subX, 11)
+    if($script:webBtn){ $script:webBtn.Location = New-Object Drawing.Point((Get-UINum 'webBtnX' 150), 9); $script:webBtn.Visible = $true }
     $hdrBtn.Location = New-Object Drawing.Point(($W - 86), 9)
     $list.Location   = New-Object Drawing.Point(0, $HDR)
   }
