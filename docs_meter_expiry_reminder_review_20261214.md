@@ -103,3 +103,37 @@ select_model.py :: candidates()               (L282–296)
 - 工作区原有未提交改动（`TokenMeter.ps1` / `gateway.mjs` / `web_meter.mjs`，+1388 行，属另一轮重做）**原样保留、未触碰**。
 - 测试产物只在 `%TEMP%\opencode\`：构建器、测试脚本、结果文本、若干 `expaudit-*` 临时台账目录；正式目录零新增。
 - 无需回滚；若要按第五节改码，先备份 `TokenMeter.ps1` 并遵守 UTF-8 BOM / `-STA` / Parser 0 错误 / `shown rows=N` 验收铁律。
+
+---
+
+## 七、后续实现（2026-12-14 晚，用户定案：PushPlus 单 token）
+
+> 本节记录重审后的落地；第一~六节是重审当时的快照，结论仍是「原链路无 bug」。
+
+**新链路**
+
+```
+原链路（保留）：TOKENS.json → Show-ExpiryReminders → 右侧弹窗
+                                      │
+                                      └─ 后台拉起 expiry_notify.py --send → QQ（channel=qq）
+每日 09:05 兜底：automation / 计划任务 → expiry_notify.py --send --sms
+                                      ├─ QQ：必发
+                                      └─ 额度条没在跑 → 微信/App（免费）+ 短信（收费 0.1元/条）
+```
+
+**新增/修改文件**
+
+| 文件 | 作用 |
+|---|---|
+| `TokenMeter/expiry_notify.py` | 多通道派发器；同源读 TOKENS.json，按日期+通道去重写 `tokens/expiry-push-state.json`，支持 `--dry/--send/--test/--sms` |
+| `TokenMeter/TokenMeter.ps1` | 在 `Show-RightPopup` 后追加后台 `Start-Process python expiry_notify.py --send`（不阻塞界面）；备份 `TokenMeter.ps1.bak_before_expiry_notify_20261214-175004`，Parser 0 错误、BOM 在 |
+| `TokenMeter/run_expiry_notify.cmd` | 计划任务包装器 |
+| `TokenMeter/install_expiry_task_admin.cmd` | 右键「以管理员身份运行」安装 Windows 计划任务（本会话非提升，schtasks 被拒） |
+| `default-workspace/.gitignore` | 忽略 `tokens/pushplus-token.txt`，凭证不入库 |
+| Code Mode automation `aut_273f6047d001p3qhDQZkalQNfU` | 每天 09:05 跑兜底（需 OpenCode 在跑；更稳的 Windows 计划任务留管理员安装） |
+
+**凭证**：`PUSHPLUS_TOKEN` 环境变量 > `tokens/pushplus-token.txt` > 旧 `wechat-notify.json`；当前全空。
+**当前状态**：`--dry` / `--test --dry --sms` 已通过；**真实发送待用户提供 token 后执行** `py -3 expiry_notify.py --test --send --sms`。
+**验收口径**：4 个通道 HTTP 200 且 `code=200` 并返回流水号；日志 `expiry-notify.log` 有记录；消息内容在 pushplus 短链可查；失败通道不写 state，下次补发。
+
+**首次真实测试（2026-12-14 18:52）**：token 已写入 `tokens/pushplus-token.txt`（32 位，未回显）；四通道 `qq / wechat / app / sms` 均为 **HTTP 200 + code=905「账户未进行实名认证」**，未发出任何消息，`expiry-push-state.json` 未标记（下次会补发）。用户需到 `https://verify.pushplus.plus` 完成实名，并配 QQ 机器人「发给自己」、短信积分；完成后重跑 `--test --send --sms` 验收。

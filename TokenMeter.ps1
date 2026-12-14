@@ -124,13 +124,13 @@ function Invoke-LocalScan {
   }catch{
     Write-Log ('local-scan failed: ' + $_.Exception.Message)
   }
-  # 网页版额度条保活: 8801 未监听就拉起（手机同网可看, 写操作仅限本机）
+  # 2026-12-14: 恢复网页版保活 —— 8801 未监听就拉起(手机同网可看只读页)
   try{
     $up = (Get-NetTCPConnection -LocalPort 8801 -State Listen -EA SilentlyContinue) -ne $null
     if(-not $up){
       $js = Join-Path $base 'web_meter.mjs'
       if(Test-Path $js){
-        Start-Process -FilePath 'node' -ArgumentList @($js,'--port','8801') -WindowStyle Hidden | Out-Null
+        Start-Process -FilePath 'node' -ArgumentList @($js,'--port','8801','--host','0.0.0.0') -WindowStyle Hidden | Out-Null
         Write-Log 'web-meter started (port 8801)'
       }
     }
@@ -448,6 +448,8 @@ $C = @{
   dim    = Get-UIColor 'dim'     154 160 168
   green  = Get-UIColor 'green'   61 220 132
   orange = Get-UIColor 'orange'  255 179 0
+  yellow = Get-UIColor 'yellow'  255 179 0
+  # 四色标准: 红=故障 / 灰=停用 / 绿=正常 / 黄=预警; orange 为兼容别名
   red    = Get-UIColor 'red'     255 82 82
   gray   = Get-UIColor 'gray'    107 112 120
   rowBrd = Get-UIColor 'rowBrd'  61 220 132
@@ -491,8 +493,7 @@ $sub.ForeColor=$C.dim; $sub.Font=New-Object Drawing.Font('Microsoft YaHei UI',8.
 $sub.TextAlign='MiddleRight'; $sub.BackColor=[Drawing.Color]::Transparent
 $f.Controls.Add($sub)
 
-# 2026-12-12: 网页版入口。用途: 桌面端一键打开 http://127.0.0.1:8801/ 网页版额度条, 不用记端口。
-# 位置: 标题右侧 124~246 的空白区, 不与 $sub(246~358) 和 $hdrBtn(362~440) 重叠。
+# 2026-12-14: 恢复「网页」按钮 —— 一键打开 http://127.0.0.1:8801/ (手机同网改 IP 即可看)
 $script:webBtn = New-Object System.Windows.Forms.Button
 $script:webBtn.Text='网页'
 $script:webBtn.AutoSize=$false
@@ -548,7 +549,6 @@ $script:dragState = @{ on=$false; moved=$false; sx=0; sy=0; fx=0; fy=0 }
 
 $tipTip = New-Object System.Windows.Forms.ToolTip
 $tipTip.AutoPopDelay=20000; $tipTip.InitialDelay=300
-# 2026-12-13: webBtn 的 tooltip 必须挂在 $tipTip 创建之后(原先放在 447 行触发 InvokeMethodOnNull)
 $tipTip.SetToolTip($script:webBtn,'打开网页版额度条 (http://127.0.0.1:8801/) —— 手机/局域网也能看')
 
 $rebuild = New-Object System.Windows.Forms.Timer
@@ -1118,7 +1118,7 @@ function Update-DrawerWorkbench {
         # 异常整行橙/红
         $lv = [Math]::Max([int]$rot.schedLevel, [int]$rot.checkLevel)
         if($lv -ge 2){ $drawerSt.ForeColor=$C.red }
-        elseif($lv -eq 1){ $drawerSt.ForeColor=$C.orange }
+        elseif($lv -eq 1){ $drawerSt.ForeColor=$C.yellow }
         $wbList.BeginUpdate()
         $wbList.Items.Clear()
         foreach($t in $script:wbRows){ [void]$wbList.Items.Add([string]$t.id) }
@@ -1427,7 +1427,7 @@ function New-DrawerRow([string]$nm,[string]$rt,$dotC,[string]$avail,[string]$tip
   if($avail -ne '—'){
     $pct = 0
     if($avail -match '(\d+)%'){ $pct = [int]$Matches[1] }
-    if($pct -ge 95){ $a.ForeColor=$C.green } elseif($pct -ge 80){ $a.ForeColor=$C.orange } else { $a.ForeColor=$C.red }
+    if($pct -ge 95){ $a.ForeColor=$C.green } elseif($pct -ge 80){ $a.ForeColor=$C.yellow } else { $a.ForeColor=$C.red }
   }
   foreach($ctl in @($d,$n,$s,$a)){ $rp.Controls.Add($ctl) }
   if($tip){ $tipTip.SetToolTip($rp,$tip); $tipTip.SetToolTip($n,$tip) }
@@ -1510,7 +1510,7 @@ function New-DrawerTaskRow([string]$tid,[string]$reason,[string]$act,[string]$ur
   $rp.BackColor=[Drawing.Color]::FromArgb(32,35,42)
   $n = New-Object System.Windows.Forms.Label
   $n.Text=$tid; $n.AutoSize=$false; $n.Size=New-Object Drawing.Size(72,20); $n.Location=New-Object Drawing.Point(5,1)
-  $n.ForeColor=$C.orange; $n.Font=New-Object Drawing.Font('Microsoft YaHei UI',8.25); $n.BackColor=[Drawing.Color]::Transparent; $n.AutoEllipsis=$true
+  $n.ForeColor=$C.yellow; $n.Font=New-Object Drawing.Font('Microsoft YaHei UI',8.25); $n.BackColor=[Drawing.Color]::Transparent; $n.AutoEllipsis=$true
   $s = New-Object System.Windows.Forms.Label
   $s.Text=$reason; $s.AutoSize=$false; $s.Size=New-Object Drawing.Size(130,20); $s.Location=New-Object Drawing.Point(80,1)
   $s.ForeColor=$C.dim; $s.Font=New-Object Drawing.Font('Microsoft YaHei UI',7.5); $s.BackColor=[Drawing.Color]::Transparent; $s.AutoEllipsis=$true; $s.TextAlign='MiddleLeft'
@@ -1766,7 +1766,7 @@ function Get-PanelLink([string]$text,[string]$tip,[scriptblock]$act,[string]$fgK
   if($fgKey -eq 'blue'){ $fg = [Drawing.Color]::FromArgb(102,192,244) }
   elseif($fgKey -eq 'green'){ $fg = $C.green }
   elseif($fgKey -eq 'red'){ $fg = $C.red }
-  elseif($fgKey -eq 'orange'){ $fg = $C.orange }
+  elseif($fgKey -eq 'yellow' -or $fgKey -eq 'orange'){ $fg = $C.yellow }
   $l.ForeColor = $fg
   $l.BackColor = [Drawing.Color]::Transparent
   $l.Cursor = [System.Windows.Forms.Cursors]::Hand
@@ -1841,7 +1841,7 @@ function Update-MeterPanel {
       if($deadOpen){ $hdTxt += '收起' }else{ $hdTxt += '展开' }
       $hdTxt += '）'
       $hdTip = '这些线路已在 TOKENS.json 标记为 removed(断线/到期/需付费), 不参与调用; 展开后可点名字看由来、点充值进控制台; 续费/修复后去掉 removed 标记即回到主条'
-      $hd = Get-PanelLink $hdTxt $hdTip ({ param($s2,$e) try{ $sc0 = 0; try{ $sc0 = [int]$script:panelScroll.Value }catch{}; $script:panelDeadOpen = -not [bool]$script:panelDeadOpen; [void](Update-MeterPanel); if($script:panelOpen){ Set-PanelGeometry }; try{ $script:panelScroll.Value = [Math]::Min($sc0, [Math]::Max(0, [int]$script:panelScroll.Maximum)) }catch{} }catch{ Write-Log ('dead fold failed: ' + $_.Exception.Message) } }) 'orange'
+      $hd = Get-PanelLink $hdTxt $hdTip ({ param($s2,$e) try{ $sc0 = 0; try{ $sc0 = [int]$script:panelScroll.Value }catch{}; $script:panelDeadOpen = -not [bool]$script:panelDeadOpen; [void](Update-MeterPanel); if($script:panelOpen){ Set-PanelGeometry }; try{ $script:panelScroll.Value = [Math]::Min($sc0, [Math]::Max(0, [int]$script:panelScroll.Maximum)) }catch{} }catch{ Write-Log ('dead fold failed: ' + $_.Exception.Message) } }) 'yellow'
       $hd.Size = New-Object Drawing.Size(($W - 24), 20)
       $hd.Location = New-Object Drawing.Point(12,$y)
       $script:panel.Controls.Add($hd)
@@ -1908,7 +1908,6 @@ function Update-MeterPanel {
     $tools = @(
       @('  ▸ Air-Sora 工作台', '打开 Air-Sora 工作台（本机 5181，兼容 8643，LAN 作回退）', ({ Open-AirSoraWorkbench })),
       @('  ▸ 任务星图（任务池）', '打开 127.0.0.1:8770/tasks 任务池', ({ try{ Start-Process 'http://127.0.0.1:8770/tasks' }catch{} })),
-      @('  ▸ 网页版额度条', '打开 http://127.0.0.1:8801/ （手机/局域网也能看）', ({ try{ Start-Process 'http://127.0.0.1:8801/' }catch{} })),
       @('  ▸ 模型由来全表', '打开 models-origin.md，一处看清所有线路的出处/额度规矩', ({ try{ Start-Process ('file:///' + (Join-Path $base 'models-origin.md').Replace('\','/')) }catch{} })),
       @('  ▸ 台账目录', '打开 tokens 目录（TOKENS.json 等台账）', ({ Start-Process explorer.exe $TOKDIR })),
       @('  ▸ 显示设置…', '设置额度条显示几条线、是否显示断线/需付费线路', ({ Show-SettingsForm }))
@@ -2247,7 +2246,111 @@ function New-ProviderRow([string]$id,[string]$name,[string]$right,[double]$frac,
   $script:rowCtl += $rp
 }
 
-function New-ModelRow([string]$name,[string]$right,[double]$frac,$fillC,[string]$tip,[int]$y,[bool]$usable,$rightColor,[Drawing.Color]$borderC){
+# ===== 2026-12-14: 复制「服务商 + base_url + key」=====
+# 用途: 模型行/线路行右侧「复制」按钮用。按 TOKENS.json 的 key_location 去真源取 key:
+#   ① opencode.json#provider.<id>.options.apiKey   ② env:NAME (User 级)   ③ 无 key 标注
+# 安全: 只读不写; key 只进剪贴板, 不落任何文件, 不在界面常显。
+function Get-LineSecret([string]$tokenId,[string]$keyLocation){
+  # 取值顺序: ① provider_registry.json 真源 providers.<id>.options.apiKey
+  #           ② key_location = env:NAME  ③ key_location = opencode.json#provider.<id>...
+  # 用途: 台账 key_location 多条已过时, registry 才是 key 真源; 前两条兜底免 key 线路。
+  $loc = [string]$keyLocation
+  try{
+    $reg = Get-ProviderRegistry
+    if($reg -and $reg.providers -and $reg.providers.$tokenId -and $reg.providers.$tokenId.options){
+      $rk = [string]$reg.providers.$tokenId.options.apiKey
+      if($rk){ return @{ ok=$true; value=$rk; source=('provider_registry:' + $tokenId) } }
+    }
+  }catch{}
+  try{
+    if($loc -and ($loc -match '^env:\s*([A-Za-z0-9_]+)')){
+      $ev = $Matches[1]
+      $v = [Environment]::GetEnvironmentVariable($ev,'User')
+      if(-not $v){ $v = [Environment]::GetEnvironmentVariable($ev,'Process') }
+      if($v){ return @{ ok=$true; value=$v; source=('env:' + $ev) } }
+      return @{ ok=$false; value=''; source=('env:' + $ev + ' 未设置') }
+    }
+    if($loc -and ($loc -match 'opencode\.json#provider\.([A-Za-z0-9_.\-]+)\.options\.apiKey')){
+      $op = $Matches[1]
+      $ocp = Join-Path $env:USERPROFILE '.config\opencode\opencode.json'
+      if(Test-Path $ocp){
+        $oc = Read-Utf8Json $ocp
+        if($oc -and $oc.provider -and $oc.provider.$op -and $oc.provider.$op.options){
+          $ak = [string]$oc.provider.$op.options.apiKey
+          if($ak){ return @{ ok=$true; value=$ak; source=('opencode.json provider.' + $op) } }
+        }
+      }
+      return @{ ok=$false; value=''; source='opencode.json 中未找到 apiKey' }
+    }
+    if($loc -and ($loc -match '^无需\s*key|无需key|内置')){ return @{ ok=$false; value=''; source='该线路无需 key' } }
+  }catch{}
+  return @{ ok=$false; value=''; source='未知来源' }
+}
+
+# provider_registry.json 真源缓存 (含明文 key, 只在内存, 不写回任何文件)
+$script:_regCache = $null
+function Get-ProviderRegistry(){
+  if($script:_regCache){ return $script:_regCache }
+  try{
+    $rp = Join-Path $PSScriptRoot 'provider_registry.json'
+    if(-not (Test-Path $rp)){ $rp = 'D:\Backup\Documents\deepseek-harness\TokenMeter\provider_registry.json' }
+    if(Test-Path $rp){
+      $script:_regCache = Read-Utf8Json $rp
+      return $script:_regCache
+    }
+  }catch{ Write-Log ('registry read failed: ' + $_.Exception.Message) }
+  return $null
+}
+
+# 拼「服务商名 / base_url / key / 模型」并写入剪贴板; 右下角轻提示 2 秒。
+function Copy-LineEndpoint([string]$tokenId,[string]$modelName){
+  try{
+    $tokPath = Join-Path $TOKDIR 'TOKENS.json'
+    $tok2 = Read-Utf8Json $tokPath
+    if(-not $tok2 -or -not $tok2.tokens){ Write-Log 'copy endpoint: TOKENS.json 读取失败'; return }
+    $t = @($tok2.tokens | Where-Object { [string]$_.id -eq $tokenId })[0]
+    if(-not $t){ return }
+    $prov = [string]$t.provider
+    if(-not $prov){ $prov = $tokenId }
+    $bu   = [string]$t.base_url
+    if(-not $bu){ $bu = '(无 base_url)' }
+    $sec  = Get-LineSecret $tokenId ([string]$t.key_location)
+    $lines2 = @()
+    $lines2 += ('服务商: ' + $prov)
+    $lines2 += ('base_url: ' + $bu)
+    if($sec.ok){ $lines2 += ('api_key: ' + $sec.value) } else { $lines2 += ('api_key: (取不到 - ' + $sec.source + ')') }
+    if($modelName){ $lines2 += ('模型: ' + $modelName) }
+    [Windows.Forms.Clipboard]::SetText(($lines2 -join "`r`n"))
+    $tail = ' (无key)'
+    if($sec.ok){ $tail = ' + key' }
+    Show-CopyToast ('已复制 ' + $prov + $tail)
+    Write-Log ('copy endpoint: ' + $tokenId + ' / ' + $modelName)
+  }catch{ Write-Log ('copy endpoint failed: ' + $_.Exception.Message) }
+}
+
+# 极简浮层提示: 短暂显示在面板右下, 不抢焦点。
+function Show-CopyToast([string]$msg){
+  try{
+    $tt = New-Object System.Windows.Forms.Form
+    $tt.FormBorderStyle='None'; $tt.StartPosition='Manual'; $tt.Size=New-Object Drawing.Size(228,32)
+    $tt.BackColor=[Drawing.Color]::FromArgb(30,34,42); $tt.TopMost=$true; $tt.ShowInTaskbar=$false
+    $lb = New-Object System.Windows.Forms.Label
+    $lb.Text=$msg; $lb.Dock='Fill'; $lb.TextAlign='MiddleCenter'
+    $lb.ForeColor=[Drawing.Color]::FromArgb(61,220,132); $lb.Font=New-Object Drawing.Font('Microsoft YaHei UI',8.5)
+    $tt.Controls.Add($lb)
+    try{
+      $scr = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+      $tt.Location = New-Object Drawing.Point(($scr.Right - 244), ($scr.Bottom - 84))
+    }catch{}
+    $tt.Show()
+    $script:toastT = New-Object System.Windows.Forms.Timer
+    $script:toastT.Interval = 1600
+    $script:toastT.Add_Tick({ $script:toastT.Stop(); try{ $tt.Close(); $tt.Dispose() }catch{} })
+    $script:toastT.Start()
+  }catch{}
+}
+
+function New-ModelRow([string]$name,[string]$right,[double]$frac,$fillC,[string]$tip,[int]$y,[bool]$usable,$rightColor,[Drawing.Color]$borderC,[string]$lineId='',[string]$modelName=''){
   $rw = $ROWW - 24
   $rp = New-Object System.Windows.Forms.Panel
   $rp.Size=New-Object Drawing.Size($rw,$MODELH); $rp.Location=New-Object Drawing.Point(($ROWX+24),$y)
@@ -2282,7 +2385,19 @@ function New-ModelRow([string]$name,[string]$right,[double]$frac,$fillC,[string]
   $ob.Tag = $script:mdlOriginId
   $ob.Add_Click({ param($s2,$e) try{ Open-OriginLink ([string]$s2.Tag) ([string]$s2.Parent.Controls[0].Text) }catch{} })
   $tipTip.SetToolTip($ob, "由来: 打开出处/额度说明`n点击用浏览器打开 models-origin.md 对应小节")
-  foreach($ctl in @($nm,$rl,$ob)){ $rp.Controls.Add($ctl) }
+
+  # 2026-12-14: 「复制」按钮 —— 点一下把 服务商 + base_url + key 写进剪贴板
+  $cbtn = New-Object System.Windows.Forms.Label
+  $cbtn.Text = '复'; $cbtn.AutoSize = $false; $cbtn.Size = New-Object Drawing.Size(14,18)
+  $cbtn.Location = New-Object Drawing.Point(($rw - 36), 3)
+  $cbtn.ForeColor = [Drawing.Color]::FromArgb(255,182,72); $cbtn.Font = New-Object Drawing.Font('Microsoft YaHei UI',8)
+  $cbtn.TextAlign = 'MiddleCenter'; $cbtn.BackColor = [Drawing.Color]::Transparent
+  $cbtn.Cursor = [System.Windows.Forms.Cursors]::Hand
+  $cbtn.Tag = @($lineId, $modelName)
+  $cbtn.Add_Click({ param($s2,$e) try{ $tg=@($s2.Tag); Copy-LineEndpoint ([string]$tg[0]) ([string]$tg[1]) }catch{} })
+  $tipTip.SetToolTip($cbtn, ("复制该模型的服务商 / base_url / key 到剪贴板`n点一下就能粘到别的客户端里"))
+  $rl.Size = New-Object Drawing.Size(89,18)   # 右列宽度不变, 复制按钮占最右 14px 的空隙
+  foreach($ctl in @($nm,$rl,$ob,$cbtn)){ $rp.Controls.Add($ctl) }
   foreach($ctl in @($rp,$nm,$rl)){ Add-Mouse $ctl '' }  if($tip){ $tipTip.SetToolTip($rp,$tip); $tipTip.SetToolTip($nm,$tip) }
   $list.Controls.Add($rp)
   $script:rowCtl += $rp
@@ -2612,7 +2727,7 @@ function Build-Rows{
         $tip += "`nClash 127.0.0.1:7790 节点修复后从 disabled_providers 移除即恢复"
       }
       elseif($t.id -eq 'scnet-maas'){
-        $right='待建通用key'; $dot=$C.orange; $fill=$C.orange; $frac=0.5
+        $right='待建通用key'; $dot=$C.yellow; $fill=$C.yellow; $frac=0.5
         $tip += "`n控制台-模型API-API Key管理 创建 sk- 通用 key (AK/SK 不是模型 key)"
       }
       elseif($t.id -eq 'apinex'){
@@ -2626,7 +2741,7 @@ function Build-Rows{
         $metric = $remH/24.0; $warnDef = 0.25
         $right = ('{0}h后重置' -f [int]$remH)
         $ok = $true; if($lineMap.ContainsKey('amd') -and -not $lineMap['amd'].ok){ $ok=$false }
-        if($ok){ $dot=$C.green; $fill=$C.green } else { $dot=$C.orange; $fill=$C.orange; $right='探活失败·'+$right }
+        if($ok){ $dot=$C.green; $fill=$C.green } else { $dot=$C.yellow; $fill=$C.yellow; $right='探活失败·'+$right }
         $tip += "`n每日 1 积分仅够最小探测, 编码活优先其他免费线"
       }
       elseif($t.id -eq 'baizhi'){
@@ -2639,7 +2754,7 @@ function Build-Rows{
         if($cr -ne $null){ $right = [string]([decimal]$cr) } else { $right = '积分计费' }
         $bs = Read-Utf8Json (Join-Path $TOKDIR 'baizhi-daily-claim.json')
         if($bs -and $bs.date -eq (Get-Date -Format 'yyyy-MM-dd') -and $bs.ok){ $right = '✓ ' + [string]([decimal]$cr); $script:bzDone=$true }
-        else{ $dot=$C.orange; $fill=$C.orange; $warnLock=$true }   # 未领积分保持橙色, 不被警戒值改绿
+        else{ $dot=$C.yellow; $fill=$C.yellow; $warnLock=$true }   # 未领积分保持橙色, 不被警戒值改绿
         $tip += "`n积分余额只在控制台 baizhi.cloud/console/apps 可见（API key 查不到，需登录态）"
         $tip += "`n行右侧橙色按钮可领100积分（可能弹验证码）; 右键菜单亦有入口"
       }
@@ -2659,7 +2774,7 @@ function Build-Rows{
           $fk = { param($n) if($n -ge 1000000){ '{0:N1}M' -f ($n/1000000.0) } elseif($n -ge 1000){ '{0:N0}K' -f ($n/1000.0) } else { [string][int64]$n } }
           $right = ('{0}/{1}·缓存{2}%' -f (& $fk $used), (& $fk $win), $cacheRate)
           if($frac -lt 0.5){ $dot=$C.green; $fill=$C.green }
-          elseif($frac -lt 0.8){ $dot=$C.orange; $fill=$C.orange }
+          elseif($frac -lt 0.8){ $dot=$C.yellow; $fill=$C.yellow }
           else{ $dot=$C.red; $fill=$C.red }
           $tip += "`n模型 $($zc.model) · 消息 $($zc.msgCount) 条"
           $tip += "`n输入 $($zc.used) · 缓存读 $($zc.cache) · 输出 $($zc.output)（最近一次调用）"
@@ -2683,14 +2798,15 @@ function Build-Rows{
           $metric = $rem.TotalDays; $warnDef = 3
           $d = [int][Math]::Floor($rem.TotalDays); $h = $rem.Hours
           if($d -ge 1){ $right = ('剩{0}天' -f $d) } else { $right = ('剩{0}h' -f $h) }
-          if($rem.TotalDays -lt 2 -or $frac -le 0.12){ $dot=$C.red; $fill=$C.red }
-          elseif($frac -le 0.3){ $dot=$C.orange; $fill=$C.orange }
+          # 四色标准: 红=已到期/故障; 黄=预警(<=2天 或 <=30%); 绿=正常; 灰=停用
+          if($rem.TotalDays -lt 0){ $dot=$C.red; $fill=$C.red }
+          elseif($rem.TotalDays -lt 2 -or $frac -le 0.3){ $dot=$C.yellow; $fill=$C.yellow }
           else{ $dot=$C.green; $fill=$C.green }
         }
         $lk = $null
         if($t.id -eq 'qiniu-conatus' -and $lineMap.ContainsKey('qiniu')){ $lk=$lineMap['qiniu'] }
         if($t.id -eq 'moma-deepseek'  -and $lineMap.ContainsKey('moma')){ $lk=$lineMap['moma'] }
-        if($lk -and -not $lk.ok){ $right='上游断·'+$right; if($dot -eq $C.green){ $dot=$C.orange; $fill=$C.orange }; $warnLock=$true }  # 判死线路不许被时限归一化刷回绿
+        if($lk -and -not $lk.ok){ $right='上游断·'+$right; if($dot -eq $C.green){ $dot=$C.yellow; $fill=$C.yellow }; $warnLock=$true }  # 判死线路不许被时限归一化刷回绿
         if($t.id -eq 'scnet-tokenplan' -and $keyMap.ContainsKey('scnet-tokenplan') -and $keyMap['scnet-tokenplan'].auth -ne 'ok'){
           $right='key异常'; $dot=$C.red; $fill=$C.red
         }
@@ -2710,13 +2826,13 @@ function Build-Rows{
             $zok = @($zpr | Where-Object { $_.ok }).Count
             $right = ('{0}/{1} 可用' -f $zok, $zd.Count)
             if($zok -eq 0){ $dot=$C.red; $fill=$C.red }
-            elseif($zok -lt $zd.Count){ $dot=$C.orange; $fill=$C.orange }
+            elseif($zok -lt $zd.Count){ $dot=$C.yellow; $fill=$C.yellow }
           }
         }
         else{
           $lkN = $t.id
           if($lineMap.ContainsKey($lkN) -and -not $lineMap[$lkN].ok){
-            $right='探活失败'; $dot=$C.orange; $fill=$C.orange; $warnLock=$true   # 同上: 判死优先于时限
+            $right='探活失败'; $dot=$C.yellow; $fill=$C.yellow; $warnLock=$true   # 同上: 判死优先于时限
           }
         }
       }
@@ -2729,9 +2845,9 @@ function Build-Rows{
           $mv = [double]$metric
           $frac = [Math]::Max(0.02, [Math]::Min(1.0, $mv/$wv))
           if(-not $warnLock){
-            if($mv -ge $wv){ $dot=$C.green; $fill=$C.green } else { $dot=$C.red; $fill=$C.red }
+            if($mv -ge $wv){ $dot=$C.green; $fill=$C.green } else { $dot=$C.yellow; $fill=$C.yellow }
           }
-          $tip += ("`n警戒值 {0}（剩余低于它会变红条）" -f $wv)
+          $tip += ("`n警戒值 {0}（剩余低于它会变黄条）" -f $wv)
         }
       }
       if(-not $authOk){
@@ -2809,7 +2925,7 @@ function Build-Rows{
             if($remN -le 0){ $mright='已用完'; $mfill=$C.red; $mfrac=0.02 }
             else{
               $mright = '剩' + (Format-Num $remN)
-              if($mfrac -le 0.12){ $mfill=$C.red } elseif($mfrac -le 0.3){ $mfill=$C.orange }
+              if($mfrac -le 0.12){ $mfill=$C.red } elseif($mfrac -le 0.3){ $mfill=$C.yellow }
             }
           }
           $script:mdlOriginId = [string]$t.id
@@ -2821,7 +2937,7 @@ function Build-Rows{
             else { $mtip += "`n探活: $($m.probe.at) 失败 [$($m.probe.status)] $($m.probe.error)" }
           }
           if(-not $provOk){ $mtip += "`n线路状态: $($t.status)" }
-          New-ModelRow ([string]$m.name) $mright $mfrac $mfill $mtip $y $usable $mrc $C.mrowBrd
+          New-ModelRow ([string]$m.name) $mright $mfrac $mfill $mtip $y $usable $mrc $C.mrowBrd ([string]$t.id) ([string]$m.name)
           $y += $MODELH + 2
         }
       }
@@ -2845,7 +2961,7 @@ function Build-Rows{
           if($kv){ $ctip += "`nKey 环境变量 $ck : 已设置" } else { $ctip += "`nKey 环境变量 $ck : 未设置"; $cright='缺key' }
         }else{ $ctip += '`n未配置 Key 环境变量' }
         $cdot=$C.green; $cfill=$C.green; $cfrac=0.6
-        if($cright -eq '缺key'){ $cdot=$C.orange; $cfill=$C.orange }
+        if($cright -eq '缺key'){ $cdot=$C.yellow; $cfill=$C.yellow }
         if($cp.note){ $ctip += "`n" + [string]$cp.note }
         $mdl=@()
         if($cp.models){ foreach($m in @($cp.models)){ $mdl += [pscustomobject]@{ name=[string]$m; tier='自定义'; usable=$true; quota=$null; note='' } } }
@@ -2856,7 +2972,7 @@ function Build-Rows{
         if($cexp -and $mdl.Count -gt 0){
           foreach($mm in $mdl){
             $script:mdlOriginId = [string]$cid
-            New-ModelRow ([string]$mm.name) '—' 0.0 $C.gray $ctip $y $true $C.dim $C.mrowBrd
+            New-ModelRow ([string]$mm.name) '—' 0.0 $C.gray $ctip $y $true $C.dim $C.mrowBrd ([string]$cp.id) ([string]$mm.name)
             $y += $MODELH + 2
           }
         }
@@ -2895,7 +3011,7 @@ function Build-Rows{
       $acRight = if($acBal -ne $null){ "$acModelStr·$([int]$acBal)积分" } else { "$acModelStr·积分待同步(缓存过期)" }
       $acFrac = if($acBal -ne $null){ [Math]::Max(0.02, [Math]::Min(1.0, $acBal/1000.0)) } else { 1.0 }
       $acFill = $C.green
-      if($acBal -ne $null -and $acBal -le 100){ $acFill = $C.orange }
+      if($acBal -ne $null -and $acBal -le 100){ $acFill = $C.yellow }
       if($acBal -ne $null -and $acBal -le 30){ $acFill = $C.red }
       if($acBal -eq $null){ $acFill = $C.gray }
       $script:mdlOriginId = 'autoclaw'
@@ -2934,7 +3050,7 @@ function Build-Rows{
     $title.Location  = New-Object Drawing.Point(12, 9)
     $sub.Size        = New-Object Drawing.Size(212, 20)
     $sub.Location    = New-Object Drawing.Point(([int]$W - 104 - 6 - 212), 11)
-    if($script:webBtn){ $script:webBtn.Visible = $true }
+    # 2026-12-14: webBtn 已移除
     $hdrBtn.Location = New-Object Drawing.Point(([int]$W - 104), 8)
     $list.Location   = New-Object Drawing.Point(0, $HDR)
     try{ [void](Update-MeterPanel) }catch{}
@@ -2945,7 +3061,7 @@ function Build-Rows{
     $title.Location  = New-Object Drawing.Point(12, 9)
     $sub.Size        = New-Object Drawing.Size(212, 20)
     $sub.Location    = New-Object Drawing.Point(([int]$W - 104 - 6 - 212), 11)
-    if($script:webBtn){ $script:webBtn.Location = New-Object Drawing.Point(([int]$W - 104 - 6 - 212 - 8 - 52), 10); $script:webBtn.Visible = $true }
+    # 2026-12-14: webBtn 已移除
     $hdrBtn.Location = New-Object Drawing.Point(([int]$W - 104), 8)
     $list.Location   = New-Object Drawing.Point(0, $HDR)
   }
@@ -3217,6 +3333,15 @@ function Show-ExpiryReminders {
     $msg += "2. tokens/TOKENS.json → 该线路的 expires_at（改成新 key 的 +30 天）"
     $msg += "`n`n（当天只弹这一次；到期后 select_model.py 会自动把它踢出候选）"
     Show-RightPopup -Title 'ALEN 额度条 · key 到期提醒' -Message $msg -Kind warn
+    # [2026-12-14] 同一条提醒同步发 QQ（PushPlus channel=qq）；后台进程发，不阻塞界面
+    # 手机兜底由每日计划任务 run_expiry_notify.cmd 负责（额度条没开时才发）
+    try{
+      $pyExe = 'C:\Users\Administrator\AppData\Local\Programs\Python\Python311\python.exe'
+      $notify = Join-Path $PSScriptRoot 'expiry_notify.py'
+      if((Test-Path $pyExe) -and (Test-Path $notify)){
+        Start-Process -FilePath $pyExe -ArgumentList @($notify,'--send') -WindowStyle Hidden | Out-Null
+      }
+    }catch{ Write-Log ('expiry-notify dispatch failed: ' + $_.Exception.Message) }
   }catch{ Write-Log ('expiry-reminder failed: ' + $_.Exception.Message) }
 }
 

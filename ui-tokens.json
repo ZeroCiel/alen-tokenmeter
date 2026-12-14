@@ -1,6 +1,6 @@
 {
   "_comment": "ALEN token meter shared UI tokens. Source of truth for color + geometry on BOTH the WinForms desktop bar (TokenMeter.ps1) and the web bar (web_meter.mjs). Change here, both follow.",
-  "_updated": "2026-12-12",
+  "_updated": "2026-12-14",
   "color": {
     "bg": [
       22,
@@ -38,6 +38,11 @@
       132
     ],
     "orange": [
+      255,
+      179,
+      0
+    ],
+    "yellow": [
       255,
       179,
       0
@@ -144,5 +149,12 @@
     "qiniu-conatus": "2026-10-24T00:00:00+08:00",
     "scnet-tokenplan": "2026-11-24T22:51:00+08:00",
     "gitcode-codingplan": "2026-11-25T18:38:00+08:00"
+  },
+  "stateModel": {
+    "_comment": "Four display states shared by desktop bar and web bar. warn uses token 'yellow' (legacy alias 'orange' kept for compatibility).",
+    "green": "正常：剩余>30% 且>2天，探活通过",
+    "yellow": "预警：剩余<=30% 或<=2天，或部分模型探活失败",
+    "red": "故障：已到期 / key 401 / 余额为负 / 全线路不可用",
+    "gray": "停用：长期免费未启用 / 已移除 / 代理禁用 / 无可用设备"
   }
 }

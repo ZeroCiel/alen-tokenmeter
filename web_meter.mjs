@@ -7,7 +7,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 
 // ================= 网关(原 gateway.mjs 合并进来) =================
 // 用途: 台账驱动选线 + 真流式 + 失败即切 + 冷却表, 单独监听 8799, 与网页 8801 同进程。
@@ -167,6 +167,25 @@ const GW_EXTRA = [
     ],
     rank: 1, live: null,
   },
+  // 2026-12-14: opencode zen 免费线 (无 baseURL/key, 走本机 CLI)。
+  // 用途: 移动Claw/网页/OpenAI 兼容客户端选 opencode/<model> 时, 用 `opencode run` 执行,
+  //       只负责跑命令与应答, 不承担复杂调度思考; 消耗 zen 免费额度。
+  {
+    pid: "opencode", line: "opencode", kind: "cli", base: "", key: "",
+    models: ["deepseek-v4.1-flash-free", "hy4-flash-free", "big-pickle", "flint-40b-free",
+             "iceman-free", "mimo-v2.6-flash-free", "nemotron-3.5-lightning-free", "nemotron-3.5-super-vl-free"],
+    ids: [
+      { key: "deepseek-v4.1-flash-free", id: "opencode/deepseek-v4.1-flash-free" },
+      { key: "hy4-flash-free", id: "opencode/hy4-flash-free" },
+      { key: "big-pickle", id: "opencode/big-pickle" },
+      { key: "flint-40b-free", id: "opencode/flint-40b-free" },
+      { key: "iceman-free", id: "opencode/iceman-free" },
+      { key: "mimo-v2.6-flash-free", id: "opencode/mimo-v2.6-flash-free" },
+      { key: "nemotron-3.5-lightning-free", id: "opencode/nemotron-3.5-lightning-free" },
+      { key: "nemotron-3.5-super-vl-free", id: "opencode/nemotron-3.5-super-vl-free" },
+    ],
+    rank: 0, live: null,
+  },
 ];
 
 // 台账 -> 可对话线路(含 key)
@@ -264,6 +283,55 @@ function gwCooldownFor(line, status, err) {
   gwSaveCooldown();
 }
 
+// ---- opencode CLI 线路执行: 用途=让网关把 opencode/<model> 交给本机 opencode 跑, 取用 zen 免费额度 ----
+// 说明: opencode 无 HTTP baseURL/key, 只能经 CLI; 仅执行应答, 不做多步复杂思考(复杂任务仍走别的线)。
+//       --pure 关掉上下文注入; timeout 60s; 输出取最后一段非空文本作 reply。
+const OC_CLI_TIMEOUT = 90000;
+// Windows 上 PATH 里通常只有 opencode.ps1, execFile 不认; 直接定位真正的 exe
+const OC_CLI_BIN = [
+  process.env.OPENCODE_BIN,
+  "C:/Users/Administrator/AppData/Roaming/npm/node_modules/opencode-ai/bin/opencode.exe",
+  "C:/Users/Administrator/AppData/Roaming/npm/opencode.cmd",
+].filter((x) => x && fs.existsSync(x))[0] || "opencode";
+// cwd 必须避开 TokenMeter 项目目录: 在项目里 opencode 会扫 AGENTS.md/插件, 冷启动 60s+ 超时
+const OC_CLI_CWD = fs.existsSync("D:/Backup/Documents/deepseek-harness/default-workspace")
+  ? "D:/Backup/Documents/deepseek-harness/default-workspace" : BASE;
+function gwRunOpencode(modelId, text) {
+  return new Promise((resolve) => {
+    const t0 = Date.now();
+    const mc = String(modelId || "").replace(/^opencode\//, "") || "deepseek-v4.1-flash-free";
+    // 用 spawn 不用 execFile: opencode.exe 是 Bun 单文件二进制, execFile 的管道下会挂死到超时
+    let out = "", err = "", done = false;
+    const finish = (r) => { if (done) return; done = true; clearTimeout(tm); resolve(r); };
+    let child;
+    try {
+      child = spawn(OC_CLI_BIN, ["run", "--pure", "-m", "opencode/" + mc, String(text || "")],
+        { cwd: OC_CLI_CWD, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    } catch (e) {
+      return resolve({ ok: false, ms: Date.now() - t0, model: "opencode/" + mc, error: e.message, reply: "" });
+    }
+    const tm = setTimeout(() => {
+      try { child.kill("SIGKILL"); } catch {}
+      finish({ ok: false, ms: Date.now() - t0, model: "opencode/" + mc,
+        error: "超时 " + OC_CLI_TIMEOUT + "ms" + (out ? " (有部分输出)" : ""), reply: "" });
+    }, OC_CLI_TIMEOUT);
+    child.stdout.on("data", (d) => { if (out.length < 262144) out += d; });
+    child.stderr.on("data", (d) => { if (err.length < 65536) err += d; });
+    child.on("error", (e) => finish({ ok: false, ms: Date.now() - t0, model: "opencode/" + mc, error: e.message, reply: "" }));
+    child.on("close", () => {
+      const strip = (x) => String(x).replace(/\x1b\[[0-9;]*m/g, "");
+      const reply = strip(out).split(/\r?\n/).map((x) => x.trim())
+        .filter((x) => x && !/^>\s*build\b/.test(x)).pop() || "";
+      const ms = Date.now() - t0;
+      if (!reply) {
+        return finish({ ok: false, ms, model: "opencode/" + mc,
+          error: strip(err).trim().slice(0, 300) || "无输出", reply: "" });
+      }
+      finish({ ok: true, ms, model: "opencode/" + mc, reply: reply.slice(0, 2000) });
+    });
+  });
+}
+
 function gwHealth() {
   const now = Date.now();
   return {
@@ -343,6 +411,23 @@ function run(task) {
   child.unref?.();
 }
 
+// 用途: 网页版已下线时的落地页, 只指向仍然在跑的 8799 网关。
+const WEB_RETIRED = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>ALEN 额度条 · 网页版已下线</title>
+<style>body{background:#16181d;color:#e8e8e8;font:14px/1.7 "Microsoft YaHei UI",sans-serif;
+margin:0;display:flex;min-height:100vh;align-items:center;justify-content:center}
+.card{max-width:460px;padding:26px 28px;background:#232730;border:1px solid #2c313b;border-radius:8px}
+h1{font-size:15px;margin:0 0 10px;font-weight:600;color:#7c9cff}
+p{margin:6px 0;color:#9aa0a8;font-size:13px}
+code{background:#1a1d24;padding:1px 5px;border-radius:3px;color:#3ddc84;font-size:12px}
+</style></head><body><div class="card">
+<h1>网页版额度条已下线</h1>
+<p>桌面面板仍是唯一定稿界面（工作台已并进面板）。</p>
+<p>本端口只保留网关 API，供程序调用：</p>
+<p><code>POST /api/gateway/chat</code> · 网关在 <code>127.0.0.1:8799/v1</code></p>
+<p>移动端请直连 8799 的 OpenAI 兼容接口，不再走网页。</p>
+</div></body></html>`;
+
 const PAGE = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ALEN 额度条 · 网页版</title>
@@ -368,8 +453,8 @@ h2{font-size:13px;color:var(--dim);font-weight:600;margin:18px 0 8px;letter-spac
 .row{position:relative;display:flex;align-items:center;gap:8px;background:var(--cardBg);border:1px solid var(--cardBrd);border-radius:var(--radius);min-height:var(--rowH);padding:6px 10px 6px 14px;margin-bottom:var(--gap)}
 .row::before{content:"";position:absolute;left:3px;top:50%;transform:translateY(-50%);width:3px;height:calc(var(--rowH) - 12px);min-height:10px;border-radius:2px;background:var(--gray)}
 .dot{width:9px;height:9px;border-radius:50%;flex:0 0 auto}
-.ok .dot{background:var(--green)} .warn .dot{background:var(--orange)} .bad .dot{background:var(--red)} .unk .dot{background:var(--gray)}
-.ok::before{background:var(--green)} .warn::before{background:var(--orange)} .bad::before{background:var(--red)}
+.ok .dot{background:var(--green)} .warn .dot{background:var(--yellow)} .bad .dot{background:var(--red)} .unk .dot{background:var(--gray)}
+.ok::before{background:var(--green)} .warn::before{background:var(--yellow)} .bad::before{background:var(--red)}
 .nm{font-weight:600;min-width:0;flex:0 1 auto;max-width:42%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .nm .pill{display:none}
 .car{flex:0 0 auto;width:10px;color:var(--dim);font-size:10px;text-align:center;-webkit-user-select:none;user-select:none}
@@ -381,7 +466,7 @@ h2{font-size:13px;color:var(--dim);font-weight:600;margin:18px 0 8px;letter-spac
 .mdl .mnm{min-width:0;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--txt)}
 .mdl .mbar{position:relative;flex:1 1 auto;min-width:40px;height:6px;border-radius:99px;background:var(--barSlot);border:1px solid var(--barEdge);overflow:hidden}
 .mdl .mbar b{display:block;height:100%;border-radius:99px;background:var(--green);min-width:6px}
-.mdl.warn .mbar b{background:var(--orange)}
+.mdl.warn .mbar b{background:var(--yellow)}
 .mdl.bad .mbar b{background:var(--red)}
 .org{color:#66c0f4;font-size:12px;text-decoration:none;flex:0 0 auto;padding:0 3px;opacity:.85}
 .org:hover{opacity:1;text-decoration:underline}
@@ -393,17 +478,17 @@ h2{font-size:13px;color:var(--dim);font-weight:600;margin:18px 0 8px;letter-spac
 .bar{position:relative;flex:1 1 auto;min-width:var(--barMin);height:var(--barH,8px);border-radius:99px;background:var(--barSlot);border:1px solid var(--barEdge);overflow:hidden}
 .bar b{display:block;height:100%;border-radius:99px;background:var(--gray);min-width:var(--barH,8px)}
 .bar b::after{content:"";display:block;height:4px;margin:1px 2px 0;border-radius:99px;background:var(--barGloss);opacity:.35}
-.ok .bar b{background:var(--green)} .warn .bar b{background:var(--orange)} .bad .bar b{background:var(--red)}
+.ok .bar b{background:var(--green)} .warn .bar b{background:var(--yellow)} .bad .bar b{background:var(--red)}
 .pill{font-size:11px;border:1px solid var(--line);border-radius:99px;padding:1px 7px;color:var(--dim);margin-left:6px}
 .task{background:var(--cardBg);border:1px solid var(--cardBrd);border-radius:var(--radius);padding:8px 10px;margin-bottom:var(--gap)}
 .task.imp{border-color:#6b4a12;background:#241d10}
 .thead{display:flex;align-items:center;gap:8px}
-.tname{font-weight:600;color:var(--orange)}
+.tname{font-weight:600;color:var(--yellow)}
 .treason{color:var(--dim);font-size:12px}
 .btns{display:flex;gap:6px;margin-left:auto}
 button{background:#232833;color:var(--dim);border:1px solid var(--line);border-radius:6px;font-size:12px;padding:4px 9px;cursor:pointer}
 button:hover{color:var(--txt);border-color:#3a4150}
-button.warn{background:#3a2a12;color:var(--orange);border-color:#59401a}
+button.warn{background:#3a2a12;color:var(--yellow);border-color:#59401a}
 button.danger{background:#3a1d1d;color:#eb8f88;border-color:#5a2a2a}
 button.pri{background:#1d2b3a;color:var(--blue);border-color:#2a4560}
 .gw-line{display:flex;align-items:center;gap:8px;background:var(--cardBg);border:1px solid var(--cardBrd);border-radius:var(--radius);padding:6px 10px;margin-bottom:var(--gap);font-size:12px;flex-wrap:wrap}
@@ -414,7 +499,7 @@ button.pri{background:#1d2b3a;color:var(--blue);border-color:#2a4560}
 .gw-tag{font-size:11px;border-radius:99px;padding:1px 7px;border:1px solid var(--line);color:var(--dim);flex:0 0 auto}
 .gw-tag.on{color:var(--green);border-color:#2a4a33}
 .gw-tag.off{color:var(--red);border-color:#4a2a2a}
-.gw-tag.cool{color:var(--orange);border-color:#59401a}
+.gw-tag.cool{color:var(--yellow);border-color:#59401a}
 .gwt{display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap}
 .gwt input{flex:1 1 140px;min-width:0;background:#1a1e26;border:1px solid var(--line);border-radius:6px;color:var(--txt);font:12px "Microsoft YaHei UI",system-ui,sans-serif;padding:5px 8px}
 .gwt input:focus{outline:1px solid #2a4560}
@@ -450,7 +535,7 @@ async function load(){
     document.getElementById("sub").textContent="更新于 "+s.updated+" · 推荐顺序: "+((s.recommended||[]).join(" > ")||"—");
     document.getElementById("badges").innerHTML=[
       ["总线路",s.counts.total,""],["可用",s.counts.ok,"var(--green)"],
-      ["注意",s.counts.warn,"var(--orange)"],["不可用",s.counts.bad,"var(--red)"]
+      ["注意",s.counts.warn,"var(--yellow)"],["不可用",s.counts.bad,"var(--red)"]
     ].map(([k,v,c])=>\`<div class="b">\${k}<i style="color:\${c||'var(--txt)'}">\${v}</i></div>\`).join("");
     const open=JSON.parse(sessionStorage.getItem("alen.exp")||"[]");
     const rowHtml=r=>{
@@ -636,6 +721,7 @@ const server = http.createServer((req, res) => {
     res.end(JSON.stringify(obj));
   };
   if (u.pathname === "/" || u.pathname === "/index.html") {
+    // 2026-12-14: 恢复网页版（手机同网只读可看）；写操作仍仅限本机 127.0.0.1
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
     return res.end(PAGE);
   }
@@ -697,6 +783,14 @@ const server = http.createServer((req, res) => {
           const modelId = pinModel ? ((l.ids.find(x => x.key === pinModel || x.id === pinModel) || {}).id || pinModel) : l.ids[0].id;
           const t0 = Date.now();
           try {
+            if (l.kind === "cli") {
+              // opencode CLI 线路: 交给本机 opencode 跑, 失败换下一条
+              const r0 = await gwRunOpencode(modelId, text);
+              tried.push({ line: l.line, status: r0.ok ? 200 : 0, ms: r0.ms });
+              if (!r0.ok) { gwLog(`CLI 失败 ${l.line} ${r0.error}`); continue; }
+              gwLog(`CLI 成功 ${l.line}/${modelId} ${r0.ms}ms`);
+              return json(200, { ok: true, line: l.line, model: modelId, ms: r0.ms, tried, reply: String(r0.reply).slice(0, 500) });
+            }
             const r = await fetch(l.base + "/chat/completions", {
               method: "POST",
               headers: { "Content-Type": "application/json", [GW_HDR]: GW_SCHEME + l.key },
@@ -803,6 +897,37 @@ const gwServer = http.createServer(async (req, res) => {
     }
     const t0 = Date.now();
     try {
+      if (l.kind === "cli") {
+        // opencode CLI 线路: 只取最后一条 user 文本交给 opencode; 兼容非流式优先
+        const lastUser = [...(send.messages || [])].reverse()
+          .find((m) => m && m.role === "user");
+        const utext = lastUser ? (typeof lastUser.content === "string"
+          ? lastUser.content
+          : (Array.isArray(lastUser.content) ? lastUser.content.map((p) => (p && p.text) || "").join(" ") : "")) : "";
+        const r0 = await gwRunOpencode(modelId, utext);
+        tried.push({ line: l.line, status: r0.ok ? 200 : 0, ms: r0.ms });
+        if (!r0.ok) { gwLog(`CLI 失败 ${l.line} ${r0.error}`); continue; }
+        gwLog(`CLI 成功 ${l.line}/${modelId} ${r0.ms}ms`);
+        const created = Math.floor(Date.now() / 1000);
+        const fullId = String(modelId).startsWith(l.pid + "/") ? String(modelId) : `${l.pid}/${modelId}`;
+        if (wantStream) {
+          res.writeHead(200, {
+            "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache",
+            "X-ALEN-Line": l.line, "X-ALEN-Model": modelId,
+          });
+          const chunk = { id: "chatcmpl-cli-" + created, object: "chat.completion.chunk", created, model: fullId,
+            choices: [{ index: 0, delta: { role: "assistant", content: r0.reply }, finish_reason: "stop" }] };
+          res.write("data: " + JSON.stringify(chunk) + "\n\n");
+          res.end("data: [DONE]\n\n");
+          return;
+        }
+        return gwSendJson(res, 200, {
+          id: "chatcmpl-cli-" + created, object: "chat.completion", created, model: fullId,
+          choices: [{ index: 0, message: { role: "assistant", content: r0.reply }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+          x_alen: { line: l.line, ms: r0.ms, tried, kind: "cli" },
+        });
+      }
       const r = await fetch(l.base + "/chat/completions", {
         method: "POST",
         headers: { "Content-Type": "application/json", [GW_HDR]: GW_SCHEME + l.key },
