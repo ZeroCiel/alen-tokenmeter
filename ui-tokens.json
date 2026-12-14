@@ -106,9 +106,9 @@
   },
   "geometry": {
     "panelW": 448,
-    "hdr": 40,
-    "rowH": 32,
-    "modelH": 24,
+    "hdr": 46,
+    "rowH": 38,
+    "modelH": 30,
     "gap": 4,
     "rowX": 8,
     "cardRadius": 6,
@@ -132,7 +132,8 @@
     "fitStart": 8.25,
     "fitFloor": 8.0,
     "fitMeasure": 125,
-    "ellipsisAt": 131
+    "ellipsisAt": 131,
+    "fontBoostPx": 1.6
   },
   "web": {
     "_comment": "Web bar is responsive: geometry above is a desktop reference, not a hard pixel lock. Web keeps the same color, rhythm and metrics but scales to viewport.",

@@ -191,7 +191,7 @@ function Show-SettingsForm {
   $sf.FormBorderStyle='FixedDialog'; $sf.StartPosition='CenterScreen'
   $sf.Size=New-Object Drawing.Size(570,470); $sf.TopMost=$true
   $sf.BackColor=[Drawing.Color]::FromArgb(24,26,31)
-  $sf.Font=New-Object Drawing.Font('Microsoft YaHei UI',9)
+  $sf.Font=New-Object Drawing.Font('Microsoft YaHei UI',(9+1.6))
 
   $lb = New-Object System.Windows.Forms.ListBox
   $lb.Location=New-Object Drawing.Point(12,12); $lb.Size=New-Object Drawing.Size(200,364)
@@ -479,8 +479,8 @@ $f.Add_Paint({
 
 $title = New-Object System.Windows.Forms.Label
 $title.Text='◆ ALEN 额度条'; $title.AutoSize=$false
-$title.Size=New-Object Drawing.Size(112,24); $title.Location=New-Object Drawing.Point(12,9)
-$title.ForeColor=$C.txt; $title.Font=New-Object Drawing.Font('Microsoft YaHei UI',9.75,[Drawing.FontStyle]::Bold)
+$title.Size=New-Object Drawing.Size(160,24); $title.Location=New-Object Drawing.Point(12,9)
+$title.ForeColor=$C.txt; $title.Font=New-Object Drawing.Font('Microsoft YaHei UI',(9.75+1.6),[Drawing.FontStyle]::Bold)
 $title.BackColor=[Drawing.Color]::Transparent
 $f.Controls.Add($title)
 
@@ -489,7 +489,7 @@ $sub.Text='…'; $sub.AutoSize=$false
 $sub.Size=New-Object Drawing.Size(112,20)   # v1.9: 右侧让位给 AIR-Sora 延伸抽屉触发按钮
 $subX = $W - 202
 $sub.Location=New-Object Drawing.Point($subX,11)
-$sub.ForeColor=$C.dim; $sub.Font=New-Object Drawing.Font('Microsoft YaHei UI',8.25)
+$sub.ForeColor=$C.dim; $sub.Font=New-Object Drawing.Font('Microsoft YaHei UI',(8.25+1.6))
 $sub.TextAlign='MiddleRight'; $sub.BackColor=[Drawing.Color]::Transparent
 $f.Controls.Add($sub)
 
@@ -502,7 +502,7 @@ $script:webBtn.Location=New-Object Drawing.Point((Get-UINum 'webBtnX' 150),9)
 $script:webBtn.FlatStyle='Flat'; $script:webBtn.FlatAppearance.BorderSize=0
 $script:webBtn.BackColor=[Drawing.Color]::FromArgb(40,44,52)
 $script:webBtn.ForeColor=[Drawing.Color]::FromArgb(150,165,190)
-$script:webBtn.Font=New-Object Drawing.Font('Microsoft YaHei UI',7.5)
+$script:webBtn.Font=New-Object Drawing.Font('Microsoft YaHei UI',(7.5+1.6))
 $script:webBtn.Cursor='Hand'
 $script:webBtn.Add_Click({ try{ Start-Process 'http://127.0.0.1:8801/' }catch{ } })
 $f.Controls.Add($script:webBtn)
@@ -517,7 +517,7 @@ $script:bzBtn.Visible = $false
 $script:bzBtn.FlatStyle = 'Flat'
 $script:bzBtn.BackColor = [Drawing.Color]::FromArgb(46,50,58)
 $script:bzBtn.ForeColor = [Drawing.Color]::FromArgb(255,182,72)
-$script:bzBtn.Font = New-Object Drawing.Font('Microsoft YaHei UI',8)
+$script:bzBtn.Font = New-Object Drawing.Font('Microsoft YaHei UI',(8+1.6))
 $script:bzBtn.Add_Click({
   [void](Invoke-BaizhiDaily -Force)
   [void](Build-Rows)
@@ -532,7 +532,7 @@ $script:dsBtn.Visible = $false
 $script:dsBtn.FlatStyle = 'Flat'
 $script:dsBtn.BackColor = [Drawing.Color]::FromArgb(46,50,58)
 $script:dsBtn.ForeColor = [Drawing.Color]::FromArgb(124,156,255)
-$script:dsBtn.Font = New-Object Drawing.Font('Microsoft YaHei UI',8)
+$script:dsBtn.Font = New-Object Drawing.Font('Microsoft YaHei UI',(8+1.6))
 $script:dsBtn.Add_Click({ try{ Start-Process 'https://platform.deepseek.com/usage' }catch{} })
 
 $list = New-Object System.Windows.Forms.Panel
@@ -779,8 +779,8 @@ function New-DrawerButton([string]$text,[int]$x,[int]$y,[int]$wd,[int]$ht,$bg,$f
   $b.FlatStyle='Flat'; $b.FlatAppearance.BorderSize=0
   $b.BackColor=$bg; $b.ForeColor=$fg
   $b.Tag=$bg   # hover 还原基准色
-  if($bold){ $b.Font=New-Object Drawing.Font('Microsoft YaHei UI',8.5,[Drawing.FontStyle]::Bold) }
-  else{ $b.Font=New-Object Drawing.Font('Microsoft YaHei UI',8.25) }
+  if($bold){ $b.Font=New-Object Drawing.Font('Microsoft YaHei UI',(8.5+1.6),[Drawing.FontStyle]::Bold) }
+  else{ $b.Font=New-Object Drawing.Font('Microsoft YaHei UI',(8.25+1.6)) }
   $b.Cursor='Hand'
   # v2.0: hover 增亮（背景色提亮 30%, 移出还原 Tag 基准色）
   $b.Add_MouseEnter({ try{ $s.BackColor = [System.Drawing.ControlPaint]::Light([Drawing.Color]$s.Tag, 0.3) }catch{} })
@@ -803,7 +803,7 @@ $drawerSum.AutoSize=$false
 $drawerSum.Size=New-Object Drawing.Size(284,20)
 $drawerSum.Location=New-Object Drawing.Point(8,464)   # [2026-11-30 整合令] 汇总/星图/异常下移到底部工作台下方
 $drawerSum.ForeColor=$C.txt
-$drawerSum.Font=New-Object Drawing.Font('Microsoft YaHei UI',8.25,[Drawing.FontStyle]::Bold)
+$drawerSum.Font=New-Object Drawing.Font('Microsoft YaHei UI',(8.25+1.6),[Drawing.FontStyle]::Bold)
 $drawerSum.TextAlign='MiddleLeft'
 $drawerSum.BackColor=[Drawing.Color]::Transparent
 $drawer.Controls.Add($drawerSum)
@@ -822,7 +822,7 @@ $drawerRetest.Text='↻重测'
 $drawerRetest.Size=New-Object Drawing.Size(64,30); $drawerRetest.Location=New-Object Drawing.Point(152,40)
 $drawerRetest.FlatStyle='Flat'; $drawerRetest.FlatAppearance.BorderSize=0
 $drawerRetest.BackColor=[Drawing.Color]::FromArgb(46,50,58); $drawerRetest.ForeColor=[Drawing.Color]::FromArgb(154,160,168)
-$drawerRetest.Font=New-Object Drawing.Font('Microsoft YaHei UI',7.5)
+$drawerRetest.Font=New-Object Drawing.Font('Microsoft YaHei UI',(7.5+1.6))
 $drawerRetest.Cursor='Hand'
 $drawerRetest.Tag=[Drawing.Color]::FromArgb(46,50,58)   # hover 还原基准色
 $drawerRetest.Add_MouseEnter({ try{ $s.BackColor = [System.Drawing.ControlPaint]::Light([Drawing.Color]$s.Tag, 0.3) }catch{} })
@@ -838,7 +838,7 @@ $drawerStat.AutoSize=$false
 $drawerStat.Size=New-Object Drawing.Size(284,20)
 $drawerStat.Location=New-Object Drawing.Point(8,486)   # [2026-11-30 整合令] 下移到工作台下方
 $drawerStat.ForeColor=$C.dim
-$drawerStat.Font=New-Object Drawing.Font('Microsoft YaHei UI',8.25)
+$drawerStat.Font=New-Object Drawing.Font('Microsoft YaHei UI',(8.25+1.6))
 $drawerStat.TextAlign='MiddleLeft'
 $drawerStat.AutoEllipsis=$true
 $drawerStat.BackColor=[Drawing.Color]::Transparent
@@ -855,7 +855,7 @@ $drawerSt.AutoSize=$false
 $drawerSt.Size=New-Object Drawing.Size(222,20)
 $drawerSt.Location=New-Object Drawing.Point(8,74)
 $drawerSt.ForeColor=$C.txt
-$drawerSt.Font=New-Object Drawing.Font('Microsoft YaHei UI',8,[Drawing.FontStyle]::Bold)
+$drawerSt.Font=New-Object Drawing.Font('Microsoft YaHei UI',(8+1.6),[Drawing.FontStyle]::Bold)
 $drawerSt.TextAlign='MiddleLeft'
 $drawerSt.AutoEllipsis=$true
 $drawerSt.BackColor=[Drawing.Color]::Transparent
@@ -869,7 +869,7 @@ $drawerKb.FlatStyle='Flat'; $drawerKb.FlatAppearance.BorderSize=1
 $drawerKb.FlatAppearance.BorderColor=[Drawing.Color]::FromArgb(120,170,220)
 $drawerKb.BackColor=[Drawing.Color]::FromArgb(46,50,58)
 $drawerKb.ForeColor=[Drawing.Color]::FromArgb(124,156,255)
-$drawerKb.Font=New-Object Drawing.Font('Microsoft YaHei UI',7.5)
+$drawerKb.Font=New-Object Drawing.Font('Microsoft YaHei UI',(7.5+1.6))
 $drawerKb.Cursor='Hand'
 $drawerKb.Tag=[Drawing.Color]::FromArgb(46,50,58)
 $drawerKb.Add_MouseEnter({ try{ $s.BackColor = [System.Drawing.ControlPaint]::Light([Drawing.Color]$s.Tag, 0.3) }catch{} })
@@ -887,7 +887,7 @@ $drawerWc.AutoSize=$false
 $drawerWc.Size=New-Object Drawing.Size(200,20)
 $drawerWc.Location=New-Object Drawing.Point(8,98)
 $drawerWc.ForeColor=$C.dim
-$drawerWc.Font=New-Object Drawing.Font('Microsoft YaHei UI',8)
+$drawerWc.Font=New-Object Drawing.Font('Microsoft YaHei UI',(8+1.6))
 $drawerWc.TextAlign='MiddleLeft'
 $drawerWc.AutoEllipsis=$true
 $drawerWc.BackColor=[Drawing.Color]::Transparent
@@ -901,7 +901,7 @@ $drawerWcBtn.FlatStyle='Flat'; $drawerWcBtn.FlatAppearance.BorderSize=1
 $drawerWcBtn.FlatAppearance.BorderColor=[Drawing.Color]::FromArgb(120,170,220)
 $drawerWcBtn.BackColor=[Drawing.Color]::FromArgb(46,50,58)
 $drawerWcBtn.ForeColor=[Drawing.Color]::FromArgb(124,156,255)
-$drawerWcBtn.Font=New-Object Drawing.Font('Microsoft YaHei UI',7.5)
+$drawerWcBtn.Font=New-Object Drawing.Font('Microsoft YaHei UI',(7.5+1.6))
 $drawerWcBtn.Cursor='Hand'
 $drawerWcBtn.Tag=[Drawing.Color]::FromArgb(46,50,58)
 $drawerWcBtn.Add_MouseEnter({ try{ $s.BackColor = [System.Drawing.ControlPaint]::Light([Drawing.Color]$s.Tag, 0.3) }catch{} })
@@ -917,7 +917,7 @@ $drawerTaskCap.AutoSize=$false
 $drawerTaskCap.Size=New-Object Drawing.Size(284,16)
 $drawerTaskCap.Location=New-Object Drawing.Point(8,122)
 $drawerTaskCap.ForeColor=[Drawing.Color]::FromArgb(120,160,255)
-$drawerTaskCap.Font=New-Object Drawing.Font('Microsoft YaHei UI',7.5,[Drawing.FontStyle]::Bold)
+$drawerTaskCap.Font=New-Object Drawing.Font('Microsoft YaHei UI',(7.5+1.6),[Drawing.FontStyle]::Bold)
 $drawerTaskCap.BackColor=[Drawing.Color]::Transparent
 $drawer.Controls.Add($drawerTaskCap)
 
@@ -942,8 +942,8 @@ function Get-WbTitle([object]$t){
 
 $script:wbRows = @()     # 排序后的任务数组
 $script:wbSel   = $null  # 当前选中任务
-$wbFontRow = New-Object Drawing.Font('Microsoft YaHei UI',8.25)
-$wbFontAg  = New-Object Drawing.Font('Microsoft YaHei UI',7.5)
+$wbFontRow = New-Object Drawing.Font('Microsoft YaHei UI',(8.25+1.6))
+$wbFontAg  = New-Object Drawing.Font('Microsoft YaHei UI',(7.5+1.6))
 
 $wbList = New-Object System.Windows.Forms.ListBox
 $wbList.Location=New-Object Drawing.Point(8,138)
@@ -1003,7 +1003,7 @@ $wbAgCap.AutoSize=$false
 $wbAgCap.Size=New-Object Drawing.Size(284,14)
 $wbAgCap.Location=New-Object Drawing.Point(8,290)
 $wbAgCap.ForeColor=$C.dim
-$wbAgCap.Font=New-Object Drawing.Font('Microsoft YaHei UI',7.5,[Drawing.FontStyle]::Bold)
+$wbAgCap.Font=New-Object Drawing.Font('Microsoft YaHei UI',(7.5+1.6),[Drawing.FontStyle]::Bold)
 $wbAgCap.BackColor=[Drawing.Color]::Transparent
 $drawer.Controls.Add($wbAgCap)
 
@@ -1016,7 +1016,7 @@ function Add-WbAgentBtn([string]$disp,[string]$val,[int]$x,[int]$y,[int]$w){
   $b.Size=New-Object Drawing.Size($w,26); $b.Location=New-Object Drawing.Point($x,$y)
   $b.FlatStyle='Flat'; $b.FlatAppearance.BorderColor=[Drawing.Color]::FromArgb(120,170,220); $b.FlatAppearance.BorderSize=1
   $b.BackColor=[Drawing.Color]::FromArgb(46,50,58); $b.ForeColor=[Drawing.Color]::FromArgb(232,232,232)
-  $b.Font=New-Object Drawing.Font('Microsoft YaHei UI',7.5); $b.Cursor='Hand'
+  $b.Font=New-Object Drawing.Font('Microsoft YaHei UI',(7.5+1.6)); $b.Cursor='Hand'
   $script:wbAgTag[$b] = $val   # 2026-12-12: Button 无 Tag2 属性, 改用哈希表存备用值
   $b.Add_Click({ try{ $script:wbAssign = [string]$script:wbAgTag[$this]; Style-WbAgentButtons }catch{} })
   $drawer.Controls.Add($b)
@@ -1044,7 +1044,7 @@ $wbReply.ScrollBars='Vertical'
 $wbReply.BorderStyle='None'
 $wbReply.BackColor=[Drawing.Color]::FromArgb(30,33,39)
 $wbReply.ForeColor=[Drawing.Color]::FromArgb(232,232,232)
-$wbReply.Font=New-Object Drawing.Font('Microsoft YaHei UI',8)
+$wbReply.Font=New-Object Drawing.Font('Microsoft YaHei UI',(8+1.6))
 $wbReply.Location=New-Object Drawing.Point(8,366)
 $wbReply.Size=New-Object Drawing.Size(284,60)
 $drawer.Controls.Add($wbReply)
@@ -1055,7 +1055,7 @@ $wbSend.Size=New-Object Drawing.Size(284,30)
 $wbSend.Location=New-Object Drawing.Point(8,430)
 $wbSend.FlatStyle='Flat'; $wbSend.FlatAppearance.BorderColor=[Drawing.Color]::FromArgb(120,170,220); $wbSend.FlatAppearance.BorderSize=1
 $wbSend.BackColor=[Drawing.Color]::FromArgb(52,58,66); $wbSend.ForeColor=[Drawing.Color]::FromArgb(124,156,255)
-$wbSend.Font=New-Object Drawing.Font('Microsoft YaHei UI',8.5,[Drawing.FontStyle]::Bold)
+$wbSend.Font=New-Object Drawing.Font('Microsoft YaHei UI',(8.5+1.6),[Drawing.FontStyle]::Bold)
 $wbSend.Cursor='Hand'
 $wbSend.Tag=[Drawing.Color]::FromArgb(52,58,66)
 $wbSend.Add_MouseEnter({ try{ $s.BackColor = [System.Drawing.ControlPaint]::Light([Drawing.Color]$s.Tag, 0.3) }catch{} })
@@ -1415,14 +1415,14 @@ function New-DrawerRow([string]$nm,[string]$rt,$dotC,[string]$avail,[string]$tip
   $d.Size=New-Object Drawing.Size(8,8); $d.Location=New-Object Drawing.Point(5,7); $d.BackColor=$dotC
   $n = New-Object System.Windows.Forms.Label
   $n.Text=$nm; $n.AutoSize=$false; $n.Size=New-Object Drawing.Size(84,20); $n.Location=New-Object Drawing.Point(17,1)
-  $n.ForeColor=$C.txt; $n.Font=New-Object Drawing.Font('Microsoft YaHei UI',8.25); $n.BackColor=[Drawing.Color]::Transparent
+  $n.ForeColor=$C.txt; $n.Font=New-Object Drawing.Font('Microsoft YaHei UI',(8.25+1.6)); $n.BackColor=[Drawing.Color]::Transparent
   $s = New-Object System.Windows.Forms.Label
   $s.Text=$rt; $s.AutoSize=$false; $s.Size=New-Object Drawing.Size(120,20); $s.Location=New-Object Drawing.Point(103,1)
-  $s.ForeColor=$C.dim; $s.Font=New-Object Drawing.Font('Microsoft YaHei UI',8); $s.BackColor=[Drawing.Color]::Transparent
+  $s.ForeColor=$C.dim; $s.Font=New-Object Drawing.Font('Microsoft YaHei UI',(8+1.6)); $s.BackColor=[Drawing.Color]::Transparent
   $s.AutoEllipsis=$true; $s.TextAlign='MiddleLeft'
   $a = New-Object System.Windows.Forms.Label
   $a.Text=$avail; $a.AutoSize=$false; $a.Size=New-Object Drawing.Size(64,20); $a.Location=New-Object Drawing.Point(214,1)
-  $a.ForeColor=$C.gray; $a.Font=New-Object Drawing.Font('Microsoft YaHei UI',8); $a.BackColor=[Drawing.Color]::Transparent
+  $a.ForeColor=$C.gray; $a.Font=New-Object Drawing.Font('Microsoft YaHei UI',(8+1.6)); $a.BackColor=[Drawing.Color]::Transparent
   $a.TextAlign='MiddleRight'
   if($avail -ne '—'){
     $pct = 0
@@ -1496,7 +1496,7 @@ function New-DrawerSectionLabel([string]$txt){
   $h.AutoSize=$false; $h.Size=New-Object Drawing.Size(284,16)
   $h.Location=New-Object Drawing.Point(8,($script:drawerRowY + 4))
   $h.ForeColor=[Drawing.Color]::FromArgb(120,160,255)
-  $h.Font=New-Object Drawing.Font('Microsoft YaHei UI',7.5,[Drawing.FontStyle]::Bold)
+  $h.Font=New-Object Drawing.Font('Microsoft YaHei UI',(7.5+1.6),[Drawing.FontStyle]::Bold)
   $h.BackColor=[Drawing.Color]::Transparent
   $drawer.Controls.Add($h)
   $script:drawerRowCtl += $h
@@ -1510,16 +1510,16 @@ function New-DrawerTaskRow([string]$tid,[string]$reason,[string]$act,[string]$ur
   $rp.BackColor=[Drawing.Color]::FromArgb(32,35,42)
   $n = New-Object System.Windows.Forms.Label
   $n.Text=$tid; $n.AutoSize=$false; $n.Size=New-Object Drawing.Size(72,20); $n.Location=New-Object Drawing.Point(5,1)
-  $n.ForeColor=$C.yellow; $n.Font=New-Object Drawing.Font('Microsoft YaHei UI',8.25); $n.BackColor=[Drawing.Color]::Transparent; $n.AutoEllipsis=$true
+  $n.ForeColor=$C.yellow; $n.Font=New-Object Drawing.Font('Microsoft YaHei UI',(8.25+1.6)); $n.BackColor=[Drawing.Color]::Transparent; $n.AutoEllipsis=$true
   $s = New-Object System.Windows.Forms.Label
   $s.Text=$reason; $s.AutoSize=$false; $s.Size=New-Object Drawing.Size(130,20); $s.Location=New-Object Drawing.Point(80,1)
-  $s.ForeColor=$C.dim; $s.Font=New-Object Drawing.Font('Microsoft YaHei UI',7.5); $s.BackColor=[Drawing.Color]::Transparent; $s.AutoEllipsis=$true; $s.TextAlign='MiddleLeft'
+  $s.ForeColor=$C.dim; $s.Font=New-Object Drawing.Font('Microsoft YaHei UI',(7.5+1.6)); $s.BackColor=[Drawing.Color]::Transparent; $s.AutoEllipsis=$true; $s.TextAlign='MiddleLeft'
   $bI = New-Object System.Windows.Forms.Button
   $bI.Text='忽略'; $bI.Tag=$tid
   $bI.Size=New-Object Drawing.Size(40,18); $bI.Location=New-Object Drawing.Point(212,2)
   $bI.FlatStyle='Flat'; $bI.FlatAppearance.BorderSize=0
   $bI.BackColor=[Drawing.Color]::FromArgb(52,58,66); $bI.ForeColor=$C.dim
-  $bI.Font=New-Object Drawing.Font('Microsoft YaHei UI',7); $bI.Cursor='Hand'
+  $bI.Font=New-Object Drawing.Font('Microsoft YaHei UI',(7+1.6)); $bI.Cursor='Hand'
   $bI.Add_Click({ try{ Start-Process -FilePath 'python' -ArgumentList @((Join-Path $base 'local_scan.py'),'--ignore',($this.Tag),'--quiet') -WindowStyle Hidden | Out-Null; Write-Log ('reprobe ignore: ' + $this.Tag); $rebuild.Start() }catch{} })
   $tipTip.SetToolTip($bI,'忽略: 30 分钟后升级 ★重要确认 再提醒一次')
   $bD = New-Object System.Windows.Forms.Button
@@ -1527,7 +1527,7 @@ function New-DrawerTaskRow([string]$tid,[string]$reason,[string]$act,[string]$ur
   $bD.Size=New-Object Drawing.Size(28,18); $bD.Location=New-Object Drawing.Point(254,2)
   $bD.FlatStyle='Flat'; $bD.FlatAppearance.BorderSize=0
   $bD.BackColor=[Drawing.Color]::FromArgb(112,38,44); $bD.ForeColor=$C.dim
-  $bD.Font=New-Object Drawing.Font('Microsoft YaHei UI',7); $bD.Cursor='Hand'
+  $bD.Font=New-Object Drawing.Font('Microsoft YaHei UI',(7+1.6)); $bD.Cursor='Hand'
   $bD.Add_Click({ try{ Start-Process -FilePath 'python' -ArgumentList @((Join-Path $base 'local_scan.py'),'--discard',($this.Tag),'--quiet') -WindowStyle Hidden | Out-Null; Write-Log ('reprobe discard: ' + $this.Tag); $rebuild.Start() }catch{} })
   $tipTip.SetToolTip($bD,'丢弃: 确认不要了, 永久不再出现在待复测列表')
   $rp.Cursor='Hand'
@@ -1564,7 +1564,7 @@ $hdrBtn.Location=New-Object Drawing.Point(($W-104),8)
 $hdrBtn.FlatStyle='Flat'; $hdrBtn.FlatAppearance.BorderSize=0
 $hdrBtn.BackColor=[Drawing.Color]::FromArgb(46,50,58)
 $hdrBtn.ForeColor=[Drawing.Color]::FromArgb(124,156,255)
-$hdrBtn.Font=New-Object Drawing.Font('Microsoft YaHei UI',8.25)
+$hdrBtn.Font=New-Object Drawing.Font('Segoe UI Symbol',(8.25+1.6))   # 含 ▾/▴, YaHei UI 缺字形会显示问号
 $hdrBtn.Cursor='Hand'
 $hdrBtn.Add_Click({ Toggle-MeterPanel })
 $tipTip.SetToolTip($hdrBtn,'展开/收起下方明细面板（由来 / 充值 / 可用率 / 工作台）; 收起时按钮变红/橙 = 有线路异常')
@@ -1640,43 +1640,33 @@ $script:panel.Add_Paint({
 })
 $f.Controls.Add($script:panel)
 
-# 2026-12-13: 底部固定托盘快捷启动栏（Dock=Bottom，永远贴在面板底部，填补下方空白）
-$script:launchBar = New-Object System.Windows.Forms.Panel
-$script:launchBar.Dock = 'Bottom'
-$script:launchBar.Height = 112
-$script:launchBar.BackColor = [Drawing.Color]::FromArgb(26,28,33)
-$script:launchBar.Visible = $false
-$lbTitle = New-Object System.Windows.Forms.Label
-$lbTitle.Text = '托盘快捷启动 · 一键拉起（按使用频率排序）'
-$lbTitle.AutoSize = $false
-$lbTitle.Size = New-Object Drawing.Size(($W - 24), 16)
-$lbTitle.Location = New-Object Drawing.Point(12, 4)
-$lbTitle.Font = New-Object Drawing.Font('Microsoft YaHei UI',7.75,[Drawing.FontStyle]::Bold)
-$lbTitle.ForeColor = [Drawing.Color]::FromArgb(110,116,126)
-$lbTitle.BackColor = [Drawing.Color]::Transparent
-$script:launchBar.Controls.Add($lbTitle)
-
+# 2026-12-14: 托盘快捷启动 -> 已合并进面板滚动列表(Update-MeterPanel 的「托盘快捷启动」段),
+#             不再用 Dock=Bottom 的独立条, 省下的高度全部归面板。
+$script:launchStatus = @{}
 $script:launchItems = @(
   @{ Name='OpenCode';         Tip='启动 OpenCode 桌面版（使用最频繁：本机 223 个会话 / 近 7 天 77 个）'; Exe='C:\Users\Administrator\AppData\Local\Programs\ai.opencode.desktop\OpenCode.exe'; Dir='C:\Users\Administrator\AppData\Local\Programs\ai.opencode.desktop' },
   @{ Name='ZCode';            Tip='启动 ZCode 4.0.0（日常高频）'; Exe='C:\Users\Administrator\AppData\Local\Programs\ZCode\ZCode.exe'; Dir='C:\Users\Administrator\AppData\Local\Programs\ZCode' },
   @{ Name='AutoClaw';         Tip='启动 AutoClaw（自动执行 / 任务轮转）'; Exe='C:\Users\Administrator\AppData\Local\Programs\AutoClaw2\AutoClaw2.exe'; Dir='C:\Users\Administrator\AppData\Local\Programs\AutoClaw2' },
   @{ Name='DeepSeek Harness'; Tip='启动 DeepSeek Harness 小赫全功能版'; Exe='C:\Users\Administrator\AppData\Local\Programs\DeepSeek Harness\DeepSeek Harness.exe'; Dir='C:\Users\Administrator\AppData\Local\Programs\DeepSeek Harness' }
 )
-  # [2026-12-14] 托盘快捷启动：图标网格（横向，每格=图标+名称，运行中/未启动用颜色区分）
-  $gx = 16; $gy = 24
-  $gw = 96; $gh = 76
+
+# 用途: 在面板里画一段「托盘快捷启动」图标行(每格=图标+名称+状态小字), 返回占用高度。
+#       用面板同一套 $y 坐标, 跟随 VScrollBar 一起滚; 每次面板重建都重新生成。
+function Add-LaunchRowsToPanel([int]$y){
+  $y = Show-PanelSection ('托盘快捷启动 · 一键拉起（' + @($script:launchItems).Count + ' 个）') $y
+  $gw = 200; $gh = 84; $gapX = 8; $gapY = 6
+  $gx = 12
   $ci = 0
   foreach($li in $script:launchItems){
     $exePath = [string]$li.Exe
     $dirPath = [string]$li.Dir
-    $bx = $gx + ($ci % 4) * ($gw + 8)
-    $by = $gy + [int][Math]::Floor($ci / 4) * ($gh + 6)
+    $bx = $gx + ($ci % 2) * ($gw + $gapX)
+    $by = $y + [int][Math]::Floor($ci / 2) * ($gh + $gapY)
     $grp = New-Object System.Windows.Forms.Panel
     $grp.BackColor = [Drawing.Color]::FromArgb(32,34,40)
     $grp.Size = New-Object Drawing.Size($gw, $gh)
     $grp.Location = New-Object Drawing.Point($bx, $by)
     $grp.Cursor = [System.Windows.Forms.Cursors]::Hand
-    # 图标（从 Exe 提取，缺失画灰块）
     $pb = New-Object System.Windows.Forms.PictureBox
     $pb.SizeMode = 'CenterImage'
     $pb.Size = New-Object Drawing.Size(44, 44)
@@ -1689,40 +1679,40 @@ $script:launchItems = @(
       }
     }catch{ }
     if($null -eq $pb.Image){
-      $pb.Image = $null
       $pb.BackColor = [Drawing.Color]::FromArgb(70,70,80)
-      $pb.Paint.Add({ param($s,$e) $e.Graphics.DrawString('?'.ToString(), (New-Object Drawing.Font('Microsoft YaHei UI',14)), ([Drawing.Brushes]::White), 12, 10) })
+      $pb.Paint.Add({ param($s,$e) $e.Graphics.DrawString('?', (New-Object Drawing.Font('Microsoft YaHei UI',(14+1.6))), ([Drawing.Brushes]::White), 12, 10) })
     }
     $grp.Controls.Add($pb)
-    # 名称
     $nm = New-Object System.Windows.Forms.Label
     $nm.Text = [string]$li.Name
     $nm.AutoSize = $false; $nm.TextAlign = 'MiddleCenter'
-    $nm.Size = New-Object Drawing.Size($gw, 16)
-    $nm.Location = New-Object Drawing.Point(0, 52)
-    $nm.Font = New-Object Drawing.Font('Microsoft YaHei UI',7.5)
+    $nm.Size = New-Object Drawing.Size($gw, 18)
+    $nm.Location = New-Object Drawing.Point(0, 46)
+    $nm.Font = New-Object Drawing.Font('Microsoft YaHei UI',(7.5+1.6))
     $nm.ForeColor = [Drawing.Color]::FromArgb(200,205,214)
     $nm.BackColor = [Drawing.Color]::Transparent
     $grp.Controls.Add($nm)
-    # 状态小字（运行中绿 / 未启动灰 / 缺失红）
-    $st = New-Object System.Windows.Forms.Label
-    $st.AutoSize = $false; $st.TextAlign = 'MiddleCenter'
-    $st.Size = New-Object Drawing.Size($gw, 14)
-    $st.Location = New-Object Drawing.Point(0, 64)
-    $st.Font = New-Object Drawing.Font('Microsoft YaHei UI',7)
-    $st.BackColor = [Drawing.Color]::Transparent
+    # 状态下拉：运行时显示沙漏 ⏳，可直接下拉切换显示
+    $st = New-Object System.Windows.Forms.ComboBox
+    $st.DropDownStyle = 'DropDownList'
+    $st.FlatStyle = 'Flat'
+    [void]$st.Items.AddRange([string[]]@('⏳ 运行中','未启动','缺失'))
+    $st.Size = New-Object Drawing.Size($gw, 20)
+    $st.Location = New-Object Drawing.Point(0, 60)
+    $st.Font = New-Object Drawing.Font('Microsoft YaHei UI',(7+1.6))
+    $st.BackColor = [Drawing.Color]::FromArgb(26,28,33)
     $st.ForeColor = [Drawing.Color]::FromArgb(120,126,138)
     $grp.Controls.Add($st)
-    # 点击启动
     $grp.Tag = @{ exe = $exePath; dir = $dirPath }
     $grp.Add_Click({ param($s,$e) try{ $tgt = $s.Tag; Start-Process -FilePath ([string]$tgt.exe) -WorkingDirectory ([string]$tgt.dir); Write-Log ('launch: ' + [string]$tgt.exe) }catch{ Write-Log ('launch failed: ' + $_.Exception.Message) } })
     $tipTip.SetToolTip($grp, ([string]$li.Tip + "`n" + $exePath))
-    $script:launchBar.Controls.Add($grp)
+    $script:panel.Controls.Add($grp)
     $script:launchStatus[$grp] = $st
     $ci++
   }
-# 2026-12-14 修: launchBar 之前从未加入窗体, 导致托盘栏根本不显示
-$f.Controls.Add($script:launchBar)
+  $rows = [int][Math]::Ceiling(@($script:launchItems).Count / 2)
+  return ($y + $rows * ($gh + $gapY) + 2)
+}
 
 # 2026-12-13: 刷新托盘快捷启动行的「运行中/未启动/缺失」状态
 function Update-LaunchStatus {
@@ -1734,13 +1724,13 @@ function Update-LaunchStatus {
       if(-not $tgt){ continue }
       $exePath = [string]$tgt.exe
       if(-not (Test-Path -LiteralPath $exePath)){
-        $st.Text = '缺失'
+        $st.SelectedItem = '缺失'
         $st.ForeColor = [Drawing.Color]::FromArgb(255,82,82)
         continue
       }
       $pname = [System.IO.Path]::GetFileNameWithoutExtension($exePath)
       $isRun = @(Get-Process -Name $pname -ErrorAction SilentlyContinue).Count -gt 0
-      $st.Text = if($isRun){ '运行中' } else { '未启动' }
+      $st.SelectedItem = if($isRun){ '⏳ 运行中' } else { '未启动' }
       $stColor = [Drawing.Color]::FromArgb(120,126,138); if($isRun){ $stColor = [Drawing.Color]::FromArgb(61,220,132) }
       $st.ForeColor = $stColor
     }
@@ -1751,7 +1741,7 @@ function Get-PanelSection([string]$title){
   $l = New-Object System.Windows.Forms.Label
   $l.Text = $title; $l.AutoSize = $false
   $l.Size = New-Object Drawing.Size(($W - 32), 16)
-  $l.Font = New-Object Drawing.Font('Microsoft YaHei UI',7.75,[Drawing.FontStyle]::Bold)
+  $l.Font = New-Object Drawing.Font('Microsoft YaHei UI',(7.75+1.6),[Drawing.FontStyle]::Bold)
   $l.ForeColor = [Drawing.Color]::FromArgb(110,116,126)
   $l.BackColor = [Drawing.Color]::Transparent
   return $l
@@ -1761,7 +1751,7 @@ function Get-PanelLink([string]$text,[string]$tip,[scriptblock]$act,[string]$fgK
   $l = New-Object System.Windows.Forms.Label
   $l.Text = $text; $l.AutoSize = $false
   $l.Size = New-Object Drawing.Size(($W - 32), 20)
-  $l.Font = New-Object Drawing.Font('Microsoft YaHei UI',8.25)
+  $l.Font = New-Object Drawing.Font('Microsoft YaHei UI',(8.25+1.6))
   $fg = $C.dim
   if($fgKey -eq 'blue'){ $fg = [Drawing.Color]::FromArgb(102,192,244) }
   elseif($fgKey -eq 'green'){ $fg = $C.green }
@@ -1865,7 +1855,7 @@ function Update-MeterPanel {
           $rs.Text = $rreason; $rs.AutoSize = $false; $rs.TextAlign = 'MiddleRight'
           $rs.Size = New-Object Drawing.Size(94, 20)
           $rs.Location = New-Object Drawing.Point(($W - 24 - 94), $y)
-          $rs.Font = New-Object Drawing.Font('Microsoft YaHei UI',7.75)
+          $rs.Font = New-Object Drawing.Font('Microsoft YaHei UI',(7.75+1.6))
           $rs.ForeColor = [Drawing.Color]::FromArgb(150,96,96)
           $rs.BackColor = [Drawing.Color]::Transparent
           $script:panel.Controls.Add($rs)
@@ -1920,6 +1910,10 @@ function Update-MeterPanel {
     }
     $y += 6
 
+    # 段 4: 托盘快捷启动(原底部 Dock 条, 2026-12-14 合并进面板)
+    try{ $y = Add-LaunchRowsToPanel $y }catch{ Write-Log ('launch rows failed: ' + $_.Exception.Message) }
+    $y += 4
+
     $script:panel.AutoScrollMinSize = New-Object Drawing.Size(0,$y)
     $script:panelNeedH = $y
     Write-Log ("panel built: h=" + $y + " ctl=" + $script:panel.Controls.Count + " dead=" + @($script:removedBuf).Count)
@@ -1936,24 +1930,24 @@ function Set-PanelGeometry {
   $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
   $hdrH = $f.Height - $script:panelH   # 主条高度(不含面板)
   if($script:panelOpen){
-    # 2026-12-13: 底部固定托盘栏占位, 面板高 = 目标总高 - 主条 - 托盘栏
+    # 2026-12-14: 托盘已合进面板, 不再占独立底栏高度
     $barH = 0
-    try{ if($script:launchBar){ $barH = [int]$script:launchBar.Height } }catch{}
     $pct = [int]$script:cfg.heightPct; if($pct -lt 30){ $pct = 30 }; if($pct -gt 95){ $pct = 95 }
-    $targetTotal = [int][Math]::Min([int]($wa.Height * $pct / 100.0), ($wa.Height - 16))
+    $targetTotal = [int][Math]::Min([int]($wa.Height * $pct / 100.0), ($wa.Height - 16)) - 205
+    if($targetTotal -lt 300){ $targetTotal = 300 }
     $script:panelH = [int]($targetTotal - $HDR - $barH)
     if($script:panelH -lt 120){ $script:panelH = 120 }
     $script:panel.Location = New-Object Drawing.Point(0, $HDR)
     $script:panel.Size = New-Object Drawing.Size($W, $script:panelH)
     try{ Update-PanelScroll }catch{}
     $script:panel.Visible = $true
-    if($script:launchBar){ $script:launchBar.Visible = $true; $script:launchBar.BringToFront() }
+    try{ Update-LaunchStatus }catch{}
     $f.Height = $HDR + $script:panelH + $barH
     $hdrBtn.Text = [string][char]0x25B4 + ' 收起'
   }else{
     $script:panelH = 0
     $script:panel.Visible = $false
-    try{ if($script:launchBar){ $script:launchBar.Visible = $false } }catch{}
+
     $f.Height = $script:hdrH
     $hdrBtn.Text = [string][char]0x25BE + ' 面板'
   }
@@ -1977,12 +1971,12 @@ function Toggle-MeterPanel {
     try{ Start-AirSoraFetch }catch{}
     try{ Update-DrawerWorkbench }catch{}
     [void](Update-MeterPanel)
-    # 2026-12-13: 底部固定托盘栏占位
+    # 2026-12-14: 托盘已合进面板, 不再占独立底栏高度
     $barH = 0
-    try{ if($script:launchBar){ $barH = [int]$script:launchBar.Height } }catch{}
     # 目标总高 = 屏幕工作区 * heightPct%
     $pct = [int]$script:cfg.heightPct; if($pct -lt 30){ $pct = 30 }; if($pct -gt 95){ $pct = 95 }
-    $targetTotal = [int][Math]::Min([int]($wa.Height * $pct / 100.0), ($wa.Height - 16))
+    $targetTotal = [int][Math]::Min([int]($wa.Height * $pct / 100.0), ($wa.Height - 16)) - 205
+    if($targetTotal -lt 300){ $targetTotal = 300 }
     # 面板高 = 目标总高 - 主条($HDR) - 托盘栏
     $desired = [int]($targetTotal - $HDR - $barH)
     if($desired -lt 120){ $desired = 120 }
@@ -1998,19 +1992,12 @@ function Toggle-MeterPanel {
     $f.Top = $newTop                       # 先定高再对齐底缘, 保证底边不离任务栏
     $script:panel.Visible = $true
     try{ $script:panel.BringToFront() }catch{}   # 2026-12-13: 主列表控件按行高覆盖全窗, 面板必须置顶否则被盖住
-    try{
-      if($script:launchBar){
-        $script:launchBar.Visible = $true
-        $script:launchBar.BringToFront()
-        Update-LaunchStatus
-      }
-    }catch{}
+    try{ Update-LaunchStatus }catch{}
     try{ Update-PanelScroll }catch{}
     $hdrBtn.Text = [string][char]0x25B4 + ' 收起'
   }else{
     $script:panelH = 0
     $script:panel.Visible = $false
-    try{ if($script:launchBar){ $script:launchBar.Visible = $false } }catch{}
     try{ $script:panelScroll.Visible = $false }catch{}
     $f.Height = $hdrH
     $f.Location = New-Object Drawing.Point(($wa.Right - $W - 8), ($wa.Bottom - $f.Height - 8))
@@ -2123,7 +2110,8 @@ function Draw-ProgressBar($g,[int]$x,[int]$y,[int]$w,[int]$h,[double]$frac,$fill
   $g.DrawPath((New-Object Drawing.Pen([Drawing.Color]::FromArgb(70,76,86)),1),$slot)
   $fw = [int][Math]::Max($h, [Math]::Min(1.0,$frac)*$w)
   if($fw -ge $h){
-    $fp = Get-RoundRect $x $y $fw $h $rad
+    $fp = New-Object System.Drawing.Drawing2D.GraphicsPath
+    [void]$fp.AddEllipse($x, $y, $fw, $h)
     $g.FillPath((New-Object Drawing.SolidBrush($fillC)),$fp)
     $hh = [int]($h/2)-1; if($hh -lt 1){ $hh=1 }
     $hl = Get-RoundRect ($x+2) ($y+1) ($fw-4) $hh ([int]($hh/2))
@@ -2201,7 +2189,7 @@ function New-ProviderRow([string]$id,[string]$name,[string]$right,[double]$frac,
   $ind.Text = if($expandable){ if($expanded){'▾'}else{'▸'} } else {''}
   $ind.AutoSize=$false; $ind.Size=New-Object Drawing.Size(14,20)
   $ind.Location=New-Object Drawing.Point(2,6)
-  $ind.ForeColor=$C.dim; $ind.Font=New-Object Drawing.Font('Segoe UI Symbol',8)
+  $ind.ForeColor=$C.dim; $ind.Font=New-Object Drawing.Font('Segoe UI Symbol',(8+1.6))
   $ind.BackColor=[Drawing.Color]::Transparent
 
   $dotL = New-Object System.Windows.Forms.Label
@@ -2211,12 +2199,12 @@ function New-ProviderRow([string]$id,[string]$name,[string]$right,[double]$frac,
   $nm = New-Object System.Windows.Forms.Label
   $nm.Text=$name; $nm.AutoSize=$false; $nm.Size=New-Object Drawing.Size((Get-UINum 'nameW' 98),(Get-UINum 'nameH' 20))
   $nm.Location=New-Object Drawing.Point((Get-UINum 'nameX' 30),(Get-UINum 'nameY' 6)); $nm.ForeColor=$C.txt
-  $nm.Font=New-Object Drawing.Font('Microsoft YaHei UI',9); $nm.BackColor=[Drawing.Color]::Transparent
+  $nm.Font=New-Object Drawing.Font('Microsoft YaHei UI',(9+1.6)); $nm.BackColor=[Drawing.Color]::Transparent
 
 
   $rl = New-Object System.Windows.Forms.Label
-  $rl.Text=$right; $rl.AutoSize=$false; $rl.Size=New-Object Drawing.Size((Get-UINum 'rightW' 180),(Get-UINum 'nameH' 20))
-  $rl.Location=New-Object Drawing.Point((Get-UINum 'rightX' 204),(Get-UINum 'rightY' 6)); $rl.ForeColor=$C.dim
+  $rl.Text=$right; $rl.AutoSize=$false; $rl.Size=New-Object Drawing.Size((Get-UINum 'rightW' 176),(Get-UINum 'nameH' 20))
+  $rl.Location=New-Object Drawing.Point((Get-UINum 'rightX' 204),(Get-UINum 'rightY' 6)); $rl.ForeColor=$C.dim   # 2026-12-14 右列宽度 180->176 给行尾 ⧉ 让位
   # 2026-12-07 右列可读性: 字号下限提到 8(不再缩到 6.5), 仍超则省略号
   $fit=8.25
   while($fit -gt 8.0){
@@ -2234,12 +2222,25 @@ function New-ProviderRow([string]$id,[string]$name,[string]$right,[double]$frac,
   $obX = [int](Get-UINum 'nameX' 30) + [int](Get-UINum 'nameW' 98)
   $obY = [int](Get-UINum 'nameY' 6)
   $ob.Location = New-Object Drawing.Point($obX, $obY)
-  $ob.ForeColor = [Drawing.Color]::FromArgb(102,192,244); $ob.Font = New-Object Drawing.Font('Microsoft YaHei UI',8)
+  $ob.ForeColor = [Drawing.Color]::FromArgb(102,192,244); $ob.Font = New-Object Drawing.Font('Microsoft YaHei UI',(8+1.6))
   $ob.TextAlign = 'MiddleLeft'; $ob.BackColor = [Drawing.Color]::Transparent; $ob.Cursor = [System.Windows.Forms.Cursors]::Hand
   $ob.Add_Click({ param($s2,$e) try{ Open-OriginLink ([string]$s2.Parent.Name -replace '^row-','') '' }catch{} })
   $tipTip.SetToolTip($ob, "由来: 这个模型的出处/额度规矩/官方链接`n点击用浏览器打开 models-origin.md 对应小节")
-  $rl.Location = New-Object Drawing.Point(204, (Get-UINum 'rightY' 6))   # 右列左移 52px 给「ⓘ 由来」让位
-  foreach($ctl in @($ind,$dotL,$nm,$ob,$rl)){ $rp.Controls.Add($ctl) }
+
+  # 2026-12-14: 线路行「复制」按钮(带图标 ⧉) —— 复制整条线的 服务商 + base_url + key
+  $cpb = New-Object System.Windows.Forms.Label
+  # 2026-12-14: 放行尾最右空白($ROWW-36 起), 避开 由来>(128-180) 与进度条(140-250) 和右列(204-384)
+  $cpb.Text = [string][char]0x29C9; $cpb.AutoSize = $false; $cpb.Size = New-Object Drawing.Size(18,20)
+  $cpb.Location = New-Object Drawing.Point(($ROWW - 36), $obY)
+  # 2026-12-14: 必须用 Segoe UI Symbol —— Microsoft YaHei UI 缺 U+29C9 字形, 会显示成问号
+  $cpb.ForeColor = [Drawing.Color]::FromArgb(255,182,72); $cpb.Font = New-Object Drawing.Font('Segoe UI Symbol',(10+1.6))
+  $cpb.TextAlign = 'MiddleCenter'; $cpb.BackColor = [Drawing.Color]::Transparent
+  $cpb.Cursor = [System.Windows.Forms.Cursors]::Hand
+  $cpb.Tag = @([string]$id, '')
+  $cpb.Add_Click({ param($s2,$e) try{ $tg=@($s2.Tag); Copy-LineEndpoint ([string]$tg[0]) ([string]$tg[1]) }catch{} })
+  $tipTip.SetToolTip($cpb, "复制这条线的 服务商 / base_url / key 到剪贴板`n粘到别的客户端即可用")
+  $rl.Location = New-Object Drawing.Point(204, (Get-UINum 'rightY' 6))   # 右列左移 52px 给「由来>」让位
+  foreach($ctl in @($ind,$dotL,$nm,$ob,$cpb,$rl)){ $rp.Controls.Add($ctl) }
   foreach($ctl in @($rp,$ind,$dotL,$nm,$rl)){ Add-Mouse $ctl $id }
   if($tip){ $tipTip.SetToolTip($rp,$tip); $tipTip.SetToolTip($nm,$tip) }
   $list.Controls.Add($rp)
@@ -2336,7 +2337,7 @@ function Show-CopyToast([string]$msg){
     $tt.BackColor=[Drawing.Color]::FromArgb(30,34,42); $tt.TopMost=$true; $tt.ShowInTaskbar=$false
     $lb = New-Object System.Windows.Forms.Label
     $lb.Text=$msg; $lb.Dock='Fill'; $lb.TextAlign='MiddleCenter'
-    $lb.ForeColor=[Drawing.Color]::FromArgb(61,220,132); $lb.Font=New-Object Drawing.Font('Microsoft YaHei UI',8.5)
+    $lb.ForeColor=[Drawing.Color]::FromArgb(61,220,132); $lb.Font=New-Object Drawing.Font('Microsoft YaHei UI',(8.5+1.6))
     $tt.Controls.Add($lb)
     try{
       $scr = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
@@ -2366,21 +2367,21 @@ function New-ModelRow([string]$name,[string]$right,[double]$frac,$fillC,[string]
   $nm.Text=$short; $nm.AutoSize=$false; $nm.Size=New-Object Drawing.Size(162,18)
   $nm.Location=New-Object Drawing.Point(4,3)
   $nm.ForeColor = if($usable){ $C.txt } else { $C.gray }
-  $nm.Font=New-Object Drawing.Font('Microsoft YaHei UI',8.25); $nm.BackColor=[Drawing.Color]::Transparent
+  $nm.Font=New-Object Drawing.Font('Microsoft YaHei UI',(8.25+1.6)); $nm.BackColor=[Drawing.Color]::Transparent
 
 
   $rl = New-Object System.Windows.Forms.Label
   $rl.Text=$right; $rl.AutoSize=$false; $rl.Size=New-Object Drawing.Size(89,18)    # 385 宽: 右缘 361 = 模型行缘 373-12（原 70 宽右缘 336, 同步 +25）
   $rl.Location=New-Object Drawing.Point(272,3)
   $rl.ForeColor = $rightColor
-  $rl.Font=New-Object Drawing.Font('Microsoft YaHei UI',8.25); $rl.TextAlign='MiddleRight'
+  $rl.Font=New-Object Drawing.Font('Microsoft YaHei UI',(8.25+1.6)); $rl.TextAlign='MiddleRight'
   $rl.BackColor=[Drawing.Color]::Transparent
 
   # [2026-12-13] 模型行「ⓘ」: 打开该线路的由来说明
   $ob = New-Object System.Windows.Forms.Label
   $ob.Text = '>'; $ob.AutoSize = $false; $ob.Size = New-Object Drawing.Size(14,18)
   $ob.Location = New-Object Drawing.Point(($rw - 20), 3)
-  $ob.ForeColor = [Drawing.Color]::FromArgb(102,192,244); $ob.Font = New-Object Drawing.Font('Microsoft YaHei UI',9)
+  $ob.ForeColor = [Drawing.Color]::FromArgb(102,192,244); $ob.Font = New-Object Drawing.Font('Microsoft YaHei UI',(9+1.6))
   $ob.TextAlign = 'MiddleCenter'; $ob.BackColor = [Drawing.Color]::Transparent; $ob.Cursor = [System.Windows.Forms.Cursors]::Hand
   $ob.Tag = $script:mdlOriginId
   $ob.Add_Click({ param($s2,$e) try{ Open-OriginLink ([string]$s2.Tag) ([string]$s2.Parent.Controls[0].Text) }catch{} })
@@ -2388,9 +2389,10 @@ function New-ModelRow([string]$name,[string]$right,[double]$frac,$fillC,[string]
 
   # 2026-12-14: 「复制」按钮 —— 点一下把 服务商 + base_url + key 写进剪贴板
   $cbtn = New-Object System.Windows.Forms.Label
-  $cbtn.Text = '复'; $cbtn.AutoSize = $false; $cbtn.Size = New-Object Drawing.Size(14,18)
-  $cbtn.Location = New-Object Drawing.Point(($rw - 36), 3)
-  $cbtn.ForeColor = [Drawing.Color]::FromArgb(255,182,72); $cbtn.Font = New-Object Drawing.Font('Microsoft YaHei UI',8)
+  $cbtn.Text = [string][char]0x29C9 + ' 复'; $cbtn.AutoSize = $false; $cbtn.Size = New-Object Drawing.Size(30,18)
+  $cbtn.Location = New-Object Drawing.Point(($rw - 52), 3)
+  # 2026-12-14: Segoe UI Symbol 提供 U+29C9 字形; 中文「复」由字体回退渲染
+  $cbtn.ForeColor = [Drawing.Color]::FromArgb(255,182,72); $cbtn.Font = New-Object Drawing.Font('Segoe UI Symbol',(8.5+1.6))
   $cbtn.TextAlign = 'MiddleCenter'; $cbtn.BackColor = [Drawing.Color]::Transparent
   $cbtn.Cursor = [System.Windows.Forms.Cursors]::Hand
   $cbtn.Tag = @($lineId, $modelName)
@@ -3237,7 +3239,7 @@ $i4=$cm.Items.Add('退出');            $i4.Add_Click({ $f.Close() })
     try{
       $agf = New-Object System.Windows.Forms.Form
       $agf.Text='执行Agent · 手动选择'; $agf.FormBorderStyle='FixedDialog'; $agf.StartPosition='CenterScreen'
-      $agf.Size=New-Object Drawing.Size(330,200); $agf.TopMost=$true; $agf.BackColor=[Drawing.Color]::FromArgb(24,26,31); $agf.Font=New-Object Drawing.Font('Microsoft YaHei UI',9)
+      $agf.Size=New-Object Drawing.Size(330,200); $agf.TopMost=$true; $agf.BackColor=[Drawing.Color]::FromArgb(24,26,31); $agf.Font=New-Object Drawing.Font('Microsoft YaHei UI',(9+1.6))
       $agLb = New-Object System.Windows.Forms.Label; $agLb.Text='选择执行Agent'; $agLb.Location=New-Object Drawing.Point(12,16); $agLb.Size=New-Object Drawing.Size(150,20); $agLb.ForeColor=[Drawing.Color]::FromArgb(154,160,168); $agf.Controls.Add($agLb)
       $agCb = New-Object System.Windows.Forms.ComboBox; $agCb.DropDownStyle='DropDownList'; $agCb.Location=New-Object Drawing.Point(12,44); $agCb.Size=New-Object Drawing.Size(150,24); $agCb.BackColor=[Drawing.Color]::FromArgb(32,35,42); $agCb.ForeColor=[Drawing.Color]::FromArgb(232,232,232)
       foreach($aEnt in @('opencode','hermes','zcode','微信Agent')){ $agCb.Items.Add([string]$aEnt) }
@@ -3352,6 +3354,31 @@ $script:expTimer = New-Object System.Windows.Forms.Timer
 $script:expTimer.Interval = 3600000
 $script:expTimer.Add_Tick({ Show-ExpiryReminders })
 $script:expTimer.Start()
+# [2026-12-14] QQ 弹窗也是 TopMost，会盖住额度条；每 3 秒重申一次顶层 z-order。
+try{
+  if(-not ('ALENAlwaysTop' -as [type])){
+    Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public class ALENAlwaysTop {
+  [DllImport("user32.dll", SetLastError=true)]
+  public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter,
+    int X, int Y, int cx, int cy, uint uFlags);
+}
+"@
+  }
+  $script:topTimer = New-Object System.Windows.Forms.Timer
+  $script:topTimer.Interval = 3000
+  $script:topTimer.Add_Tick({
+    try{
+      if($f.TopMost){
+        [void][ALENAlwaysTop]::SetWindowPos($f.Handle, [IntPtr](-1), 0,0,0,0, 0x0001 -bor 0x0002 -bor 0x0040)
+      }
+    }catch{}
+  })
+  $script:topTimer.Start()
+}catch{ Write-Log ('always-on-top timer failed: ' + $_.Exception.Message) }
+
 
 # [2026-12-06] 百智云改为「每三日核查一次」：不再每30分钟发一次，只在距上次核查满3天时触发。
 # 用途: 核查百智云是否还有免费积分可领；遇登录墙/验证码由 baizhi_3day_check.ps1 写状态并弹窗告知用户。
