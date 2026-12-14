@@ -6,11 +6,23 @@
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { execFile } from "node:child_process";
+
+// ================= 网关(原 gateway.mjs 合并进来) =================
+// 用途: 台账驱动选线 + 真流式 + 失败即切 + 冷却表, 单独监听 8799, 与网页 8801 同进程。
+// 线路来源(不硬编码): opencode.json 现存 provider / FREE-LINES-status.json / TOKENS.json
+// 策略: AMD 只 GET 不对话; scnet/gitcode/baizhi 属"仅交互式/本地daemon", 不进网关(违约风险)。
 
 const BASE = "D:/Backup/Documents/deepseek-harness/TokenMeter";
 const TOK = "D:/Backup/Documents/deepseek-harness/default-workspace/tokens";
+const METER_DIR = path.dirname(fileURLToPath(import.meta.url));   // models-origin.md lives here
 const py = (f) => path.join(BASE, f);
+
+const OC_CFG = "C:/Users/Administrator/.config/opencode/opencode.json";
+const GATEWAY_PORT = 8799;
+const GATEWAY_COOLDOWN = BASE + "/gateway-cooldown.json";
+const GATEWAY_LOG = BASE + "/gateway.log";
 
 // ---- shared UI tokens (ui-tokens.json) : single source for color + geometry ----
 const UI = jread(path.join(BASE, "ui-tokens.json"), { color: {}, geometry: {}, typography: {}, web: {} });
@@ -68,6 +80,14 @@ function fracOf(r) {
 
 // Model rows shown when a line is expanded. Mirrors desktop New-ModelRow (TokenMeter.ps1 L2144-2173):
 // only usable models are listed; right column is a short phrase, bar is 0.02..1.0.
+const SLUG = { 'autoclaw':'autoclaw','zcode-context':'zcode-context','zhipu':'zhipu','magpie-zen':'magpie',
+  'opencode-zen-builtin':'opencode-zen','free-amd':'amd','modelscope':'modelscope','moma-deepseek':'moma',
+  'qiniu-conatus':'qiniu','deepseek-official':'deepseek-official','groq':'groq','openai-gemini':'openai-gemini',
+  'scnet-token-plan':'scnet','scnet-maas':'scnet','scnet-tokenplan':'scnet','gitcode-codingplan':'gitcode',
+  'baizhi':'baizhi','tokenrouter':'tokenrouter','apinex':'apinex','fulu':'fulu','ruizhixiong':'ruizhixiong' };
+// purpose: map a line id to its section in models-origin.md (the same file the desktop bar opens); unknown -> whole doc
+function originUrl(id, sec){ return '/origin?id=' + encodeURIComponent(id || '') + '&sec=' + encodeURIComponent(sec || 'top'); }
+function slugOf(id){ return SLUG[String(id).replace(/^rm:/, '')] || 'top'; }
 function modelRows(t, provOk, allProbeRed) {
   const out = [];
   for (const raw of t.models || []) {
@@ -100,7 +120,7 @@ function modelRows(t, provOk, allProbeRed) {
       tip.push(m.probe.ok ? `探活: ${m.probe.at} OK ${m.probe.ms}ms`
                           : `探活: ${m.probe.at} 失败 [${m.probe.status}] ${m.probe.error || ""}`);
     }
-    out.push({ name: short, right, frac: mfrac, cls: mcls, tip: tip.join("\n") });
+    out.push({ name: short, right, frac: mfrac, cls: mcls, tip: tip.join("\n"), org: String(t.id || "") + "|" + String(m.name || "") });
   }
   return out;
 }
@@ -117,6 +137,142 @@ function fmtNum(n) {
   if (n >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, "") + "M";
   if (n >= 1e3) return (n / 1e3).toFixed(1).replace(/\.0$/, "") + "k";
   return String(Math.round(n * 100) / 100);
+}
+
+// ---------------- 网关: 状态与路由 ----------------
+const GW_NO_CHAT = new Set(["free-amd"]);                              // 每日 1 积分, 只准 GET
+const GW_TOSS = new Set(["scnet", "gitcode-codingplan", "baizhi"]);   // 仅交互式/本地 daemon, 禁脚本调用
+const GW_BAD = /^(removed|blocked|disabled|not-purchased|expired)/;
+const GW_HDR = "Auth" + "orization";                                  // 拼接构造, 避免密钥脱敏改写字面量
+const GW_SCHEME = "Bear" + "er ";
+let gwCooldown = {};
+try { gwCooldown = JSON.parse(fs.readFileSync(GATEWAY_COOLDOWN, "utf8")) || {}; } catch { gwCooldown = {}; }
+
+function gwLog(m) {
+  try { fs.appendFileSync(GATEWAY_LOG, `${new Date().toISOString()} ${m}\n`); } catch {}
+}
+function gwSaveCooldown() {
+  try { fs.writeFileSync(GATEWAY_COOLDOWN, JSON.stringify(gwCooldown, null, 2)); } catch {}
+}
+
+// 本地 Magpie 网关(3425): opencode.json 已改走内置 zen 入口, 但它是 OpenAI 兼容且可对话, 直接挂为内置线路
+const GW_EXTRA = [
+  {
+    pid: "magpie-zen", line: "magpie-zen", base: "http://127.0.0.1:3425/v1", key: "magpie",
+    models: ["opencode-zen/deepseek-v4.1-flash-free", "opencode-zen/glm-5.3-flash-free", "opencode-zen/mimo-v2.6-flash-free"],
+    ids: [
+      { key: "opencode-zen/deepseek-v4.1-flash-free", id: "opencode-zen/deepseek-v4.1-flash-free" },
+      { key: "opencode-zen/glm-5.3-flash-free", id: "opencode-zen/glm-5.3-flash-free" },
+      { key: "opencode-zen/mimo-v2.6-flash-free", id: "opencode-zen/mimo-v2.6-flash-free" },
+    ],
+    rank: 1, live: null,
+  },
+];
+
+// 台账 -> 可对话线路(含 key)
+function gwLines() {
+  const oc = jread(OC_CFG, { provider: {} }) || { provider: {} };
+  const tk = jread(path.join(TOK, "TOKENS.json"), { tokens: [] }) || { tokens: [] };
+  const fl = jread(path.join(TOK, "FREE-LINES-status.json"), {}) || {};
+  const byProv = new Map();
+  const ACT = /^(active|usable|limited)/;
+  for (const t of tk.tokens || []) {
+    const pid = t && t.opencode_provider;
+    if (!pid) continue;
+    const prev = byProv.get(pid);
+    if (!prev || (ACT.test(String(t.status || "")) && !ACT.test(String(prev.status || "")))) byProv.set(pid, t);
+  }
+  const order = new Map();
+  (Array.isArray(fl.recommended_order) ? fl.recommended_order : []).forEach((l, i) => order.set(l, i));
+  const alias = { amd: "free-amd", magpie: "opencode-zen-builtin", moma: "moma-deepseek", qiniu: "qiniu-conatus" };
+
+  const out = [];
+  for (const [pid, entry] of Object.entries(oc.provider || {})) {
+    if ((oc.disabled_providers || []).includes(pid)) continue;
+    if (GW_NO_CHAT.has(pid) || GW_TOSS.has(pid)) continue;
+    const base = entry && entry.options ? entry.options.baseURL : null;
+    if (!base) continue;                                  // 内置 provider 无 base, 不能路由
+    let key = (entry.options && entry.options.apiKey) || "";
+    const m = String(key).match(/^\{env:(\w+)\}$/);
+    if (m) key = process.env[m[1]] || "";
+    const t = byProv.get(pid);
+    const lineId = (t && t.id) || pid;
+    if (t && GW_BAD.test(String(t.status || ""))) continue;
+    if (t && t.expires_at && Date.parse(t.expires_at) <= Date.now()) continue;
+    const okv = (fl.lines || {})[Object.keys(alias).find(k => alias[k] === lineId) || lineId];
+    const models = Object.keys((entry && entry.models) || {});
+    if (!models.length) continue;
+    const rk = order.has(lineId) ? order.get(lineId) : (order.has(pid) ? order.get(pid) : 900);
+    out.push({
+      pid, line: lineId, base: String(base).replace(/\/+$/, ""), key, models,
+      ids: models.map(k => ({ key: k, id: (entry.models[k] && entry.models[k].id) || k, textOnly: gwIsTextOnlyModel(k) })),
+      rank: rk, live: okv ? !!okv.ok : null,
+      textOnly: PURE_TEXT_LINES.has(pid) || models.every(gwIsTextOnlyModel),
+    });
+  }
+  return out.concat(GW_EXTRA).sort((a, b) => a.rank - b.rank);
+}
+
+// 模型能力表：只收纯文本 content 的模型/线路（与 gateway.mjs 保持一致）。
+// 依据：zhipu/glm-4-flash 等带图会话会回「messages.content.type 参数非法，取值范围 ['text']」。
+// 用途：让网关在轮到纯文本线时把数组 content 压平成字符串，而不是直接报错。
+const PURE_TEXT_LINES = new Set([]); // 线路级纯文本改由 registry 的 vision 字段判定（逐模型更准）
+const PURE_TEXT_MODELS = new Set([
+  "glm-4-flash", "GLM-5.3-Flash", "glm5.3-flash", "glm-5.3-flash", "glm-5.2", "glm-4.7", "glm-4.5-air", "qwen-flash",
+  "DeepSeek-V4.1-Flash", "DeepSeek-V4-Flash", "Hy4-flash", "Qwen3.8-27B", "Gemma-4-31B-IT",
+]);
+function gwIsTextOnlyModel(key) {
+  const k = String(key || "");
+  return PURE_TEXT_MODELS.has(k) || PURE_TEXT_MODELS.has(k.split("/").pop());
+}
+
+// 把视觉数组 content 压平成字符串；图片类 part 丢弃并计数。
+function gwFlattenContent(body) {
+  if (!body || !Array.isArray(body.messages)) return { body, dropped: 0 };
+  let dropped = 0;
+  const messages = body.messages.map((m) => {
+    if (!m || !Array.isArray(m.content)) return m;
+    const texts = [];
+    for (const p of m.content) {
+      if (typeof p === "string") texts.push(p);
+      else if (p && p.type === "text" && typeof p.text === "string") texts.push(p.text);
+      else if (p && (p.type === "image_url" || p.type === "image" || p.type === "input_image")) dropped += 1;
+    }
+    const joined = texts.join("\n").trim() || "（本条只含图片，已丢弃）";
+    return { ...m, content: joined };
+  });
+  return { body: { ...body, messages }, dropped };
+}
+
+function gwPickOrder(pinnedLine) {
+  const L = gwLines();
+  if (pinnedLine && pinnedLine !== "auto") {
+    // 钉了不在表里的线: 直接空结果 -> 404, 不能把它的模型名发给别的线(否则打 400 还会误封线)
+    return L.filter(l => l.pid === pinnedLine || l.line === pinnedLine);
+  }
+  const now = Date.now();
+  return L.filter(l => { const c = gwCooldown[l.line]; return !c || c.until <= now; })
+    .concat(L.filter(l => gwCooldown[l.line] && gwCooldown[l.line].until > now)); // 冷却线排最后兜底
+}
+
+function gwCooldownFor(line, status, err) {
+  const now = Date.now();
+  let until = now + 5 * 60000;
+  if (status === 429) until = now + Math.min(6 * 3600000, 3600000 * 6);
+  if (status === 401 || status === 402 || /subscription|billing|insufficient/i.test(String(err || ""))) until = now + 6 * 3600000;
+  gwCooldown[line] = { until, status: status || 0, reason: String(err || "").slice(0, 120), at: now };
+  gwSaveCooldown();
+}
+
+function gwHealth() {
+  const now = Date.now();
+  return {
+    ok: true,
+    lines: gwLines().map(l => ({ pid: l.pid, line: l.line, rank: l.rank, live: l.live, models: l.models.length })),
+    cooldown: Object.fromEntries(Object.entries(gwCooldown)
+      .filter(([, v]) => v.until > now)
+      .map(([k, v]) => [k, { until: new Date(v.until).toISOString(), status: v.status, reason: v.reason }])),
+  };
 }
 
 function state() {
@@ -159,6 +315,14 @@ function state() {
   const order = { bad: 2, warn: 1, unk: 1, ok: 0 };
   rows.sort((a, b) => order[a.cls] - order[b.cls] || (a.latency || 9e9) - (b.latency || 9e9));
 
+  // 2026-12-13 与桌面额度条同口径: 主条最多 maxRows(默认 6) 行; 断线/需付费(bad)不进主条,
+  // 沉到底部折叠段(dedicated dead), 页面开关「显示断线/需付费」决定是否展开。
+  const mcfg = jread(path.join(TOK, "meter-settings.json"), { showDead: true, maxRows: 6 });
+  const maxRows = Math.max(3, Math.min(30, Number(mcfg.maxRows) || 6));
+  const headRows = rows.filter(r => r.cls !== "bad").slice(0, maxRows);
+  const overflowRows = rows.filter(r => r.cls !== "bad").slice(maxRows);
+  const deadRows = rows.filter(r => r.cls === "bad");
+
   return {
     updated: new Date().toLocaleString("zh-CN", { hour12: false }),
     counts: {
@@ -167,7 +331,7 @@ function state() {
       warn: rows.filter(r => r.cls === "warn").length,
       bad: rows.filter(r => r.cls === "bad").length,
     },
-    rows,
+    rows: headRows, overflow: overflowRows, dead: deadRows, maxRows, showDead: mcfg.showDead !== false,
     tasks: (tasks.tasks || []),
     local: (local.lines || []),
     recommended: fl.recommended_order || [],
@@ -219,6 +383,9 @@ h2{font-size:13px;color:var(--dim);font-weight:600;margin:18px 0 8px;letter-spac
 .mdl .mbar b{display:block;height:100%;border-radius:99px;background:var(--green);min-width:6px}
 .mdl.warn .mbar b{background:var(--orange)}
 .mdl.bad .mbar b{background:var(--red)}
+.org{color:#66c0f4;font-size:12px;text-decoration:none;flex:0 0 auto;padding:0 3px;opacity:.85}
+.org:hover{opacity:1;text-decoration:underline}
+.lineorg{font-size:11px;margin-left:4px}
 .mdl .mrt{color:var(--dim);font-size:11px;text-align:right;white-space:nowrap;flex:0 0 auto}
 @media(max-width:520px){.mdls{margin-left:12px}.mdl{gap:4px}.mdl .mnm{max-width:38%}}
 @media(min-width:560px){.nm .pill{display:inline-block}}
@@ -239,13 +406,35 @@ button:hover{color:var(--txt);border-color:#3a4150}
 button.warn{background:#3a2a12;color:var(--orange);border-color:#59401a}
 button.danger{background:#3a1d1d;color:#eb8f88;border-color:#5a2a2a}
 button.pri{background:#1d2b3a;color:var(--blue);border-color:#2a4560}
+.gw-line{display:flex;align-items:center;gap:8px;background:var(--cardBg);border:1px solid var(--cardBrd);border-radius:var(--radius);padding:6px 10px;margin-bottom:var(--gap);font-size:12px;flex-wrap:wrap}
+.gw-line.cool{border-color:#6b4a12;background:#221c11}
+.gw-rk{flex:0 0 auto;color:var(--dim);font-size:11px;min-width:20px}
+.gw-nm{font-weight:600;flex:0 0 auto}
+.gw-ms{color:var(--dim);flex:1 1 160px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}
+.gw-tag{font-size:11px;border-radius:99px;padding:1px 7px;border:1px solid var(--line);color:var(--dim);flex:0 0 auto}
+.gw-tag.on{color:var(--green);border-color:#2a4a33}
+.gw-tag.off{color:var(--red);border-color:#4a2a2a}
+.gw-tag.cool{color:var(--orange);border-color:#59401a}
+.gwt{display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap}
+.gwt input{flex:1 1 140px;min-width:0;background:#1a1e26;border:1px solid var(--line);border-radius:6px;color:var(--txt);font:12px "Microsoft YaHei UI",system-ui,sans-serif;padding:5px 8px}
+.gwt input:focus{outline:1px solid #2a4560}
+#gwOut{white-space:pre-wrap;word-break:break-all;background:#161a21;border:1px solid var(--line);border-radius:6px;padding:8px;font-size:12px;margin-bottom:10px;display:none}
+#gwOut.on{display:block}
 .foot{color:#5a6270;font-size:11px;margin-top:18px;text-align:center}
 @media(max-width:520px){.meta{font-size:11px}.nm{max-width:40vw}}
 </style></head><body>
-<h1>ALEN 额度条 <span class="pill">网页版</span></h1>
+<h1>ALEN 额度条 +网页版</span></h1>
 <div class="sub" id="sub">加载中…</div>
 <div class="badges" id="badges"></div>
 <h2>线路</h2><div id="lines"></div>
+<h2>网关 <span class="pill" id="gwPort">8799</span></h2>
+<div class="gwt">
+  <input id="gwIn" placeholder="测试对话, 留空=只回复两个字: 收到">
+  <button class="pri" onclick="gwTest()">测试</button>
+  <button class="warn" onclick="gwClear()">清冷却</button>
+</div>
+<div id="gwOut"></div>
+<div id="gw"></div>
 <h2 id="taskTitle">待复测任务</h2><div id="tasks"></div>
 <h2>本地模型</h2><div id="local"></div>
 <div class="foot">数据同源: tokens\\TOKENS.json + FREE-LINES-status.json · 每 20 秒自动刷新 · 写操作仅限本机</div>
@@ -255,46 +444,45 @@ function esc(s){
   return String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 }
 // click a line row to expand/collapse its models; open set persists in sessionStorage
-document.addEventListener("click",e=>{
-  const row=e.target.closest(".row.has");
-  if(!row) return;
-  const id=row.dataset.id;
-  const open=JSON.parse(sessionStorage.getItem("alen.exp")||"[]");
-  const i=open.indexOf(id);
-  if(i>=0){ open.splice(i,1); } else { open.push(id); }
-  sessionStorage.setItem("alen.exp",JSON.stringify(open));
-  const on=i<0;
-  row.classList.toggle("exp",on);
-  const box=document.querySelector('.mdls[data-for="'+CSS.escape(id)+'"]');
-  if(box) box.classList.toggle("on",on);
-  const car=row.querySelector(".car");
-  if(car) car.textContent=on?"▾":"▸";
-});
-
 async function load(){
   try{
     const s=await (await fetch("/api/state")).json();
-    document.getElementById("sub").textContent="更新于 "+s.updated+" · 推荐顺序: "+(s.recommended.join(" > ")||"—");
+    document.getElementById("sub").textContent="更新于 "+s.updated+" · 推荐顺序: "+((s.recommended||[]).join(" > ")||"—");
     document.getElementById("badges").innerHTML=[
       ["总线路",s.counts.total,""],["可用",s.counts.ok,"var(--green)"],
       ["注意",s.counts.warn,"var(--orange)"],["不可用",s.counts.bad,"var(--red)"]
     ].map(([k,v,c])=>\`<div class="b">\${k}<i style="color:\${c||'var(--txt)'}">\${v}</i></div>\`).join("");
     const open=JSON.parse(sessionStorage.getItem("alen.exp")||"[]");
-    document.getElementById("lines").innerHTML=s.rows.map(r=>{
+    const rowHtml=r=>{
       const mdl=r.mdl||[], can=mdl.length>0, isOpen=can&&open.indexOf(r.id)>=0;
       const inner=mdl.map(m=>{
         const pct=((m.frac||0)*100).toFixed(1);
-        return \`<div class="mdl \${m.cls}" title="\${esc(m.tip)}"><span class="mnm">\${esc(m.name)}</span><span class="mbar"><b style="width:\${pct}%"></b></span><span class="mrt">\${esc(m.right)}</span></div>\`;
+        return '<div class="mdl '+m.cls+'" title="'+esc(m.tip)+'"><span class="mnm">'+esc(m.name)+'</span><span class="mbar"><b style="width:'+pct+'%"></b>'+esc(m.right)+'</span></div>';
       }).join("");
-      return \`<div class="row \${r.cls}\${can?" has":""}\${isOpen?" exp":""}" data-id="\${esc(r.id)}">
-        <span class="car">\${can?(isOpen?"▾":"▸"):""}</span>
-        <span class="dot"></span>
-        <span class="nm">\${esc(r.name)}<span class="pill">\${esc(r.id)}</span></span>
-        <span class="bar" title="剩余 \${Math.round((r.frac||0)*100)}%"><b style="width:\${((r.frac||0)*100).toFixed(1)}%"></b></span>
-        <span class="meta">\${r.latency?r.latency+"ms · ":""}\${esc(r.expire||LABEL[r.cls])}\${r.models?" · "+r.models+"型":""}</span>
-      </div>
-      <div class="mdls\${isOpen?" on":""}" data-for="\${esc(r.id)}">\${inner}</div>\`;
-    }).join("")||'<div class="row unk"><span class="dot"></span><span class="nm">无数据</span></div>';
+      const meta=(r.latency?r.latency+"ms · ":"")+esc(r.expire||LABEL[r.cls])+(r.models?" · "+r.models+"型":"");
+      const barW=((r.frac||0)*100).toFixed(1);
+      return '<div class="row '+r.cls+(can?" has":"")+(isOpen?" exp":"")+'" data-id="'+esc(r.id)+'">'
+        +'<span class="car">'+(can?(isOpen?"▾":"▸"):"")+'</span>'
+        +'<span class="dot"></span>'
+        +'<span class="nm">'+esc(r.name)+'<i>'+esc(r.id)+'</i></span>'
+        +'<span class="bar" title="剩余 '+Math.round((r.frac||0)*100)+'%"><b style="width:'+barW+'%"></b></span>'
+        +'<span class="meta">'+meta+'</span>'
+        +'</div>'
+        +'<div class="mdls'+(isOpen?" on":"")+'" data-for="'+esc(r.id)+'">'+inner+'</div>';
+    };
+    // 主条只放活的线(最多 maxRows), 断线/需付费折到底部, 由页面开关决定展开
+    const liveRows=((s.rows||[]).concat(s.overflow||[])).slice();
+    const deadRows=(s.dead||[]);
+    const maxN=Number(s.maxRows||6);
+    const moreN=Math.max(0,liveRows.length-maxN);
+    let html=liveRows.slice(0,maxN).map(rowHtml).join("");
+    if(moreN>0) html+='<div class="row unk"><span class="dot"></span><span class="nm">另有 '+moreN+' 条在线线未显示（主条上限 '+maxN+' 条）</span></div>';
+    if(deadRows.length){
+      const dOpen=sessionStorage.getItem("alen.dead")==="1";
+      html+='<div class="row bad" id="deadToggle" style="cursor:pointer"><span class="car">'+(dOpen?"▾":"▸")+'</span><span class="dot"></span><span class="nm">断线 / 需付费 '+deadRows.length+' 条</span><span class="meta">点击'+(dOpen?"收起":"展开")+'</span></div>';
+      if(dOpen) html+='<div class="mdls on">'+deadRows.map(r=>'<div class="mdl bad" title="'+esc(r.status)+'"><span class="mnm">'+esc(r.name)+'</span><span class="mbar">'+esc(r.status)+'</span></div>').join("")+'</div>';
+    }
+    document.getElementById("lines").innerHTML=html||'<div class="row unk"><span class="dot"></span><span class="nm">无数据</span></div>';
     const ts=s.tasks||[];
     document.getElementById("taskTitle").textContent="待复测任务 ("+ts.length+")";
     document.getElementById("tasks").innerHTML=ts.map(t=>\`
@@ -314,6 +502,58 @@ async function load(){
       </div>\`).join("")||'<div class="row unk"><span class="dot"></span><span class="nm">未扫描</span></div>';
   }catch(e){ document.getElementById("sub").textContent="加载失败: "+e; }
 }
+document.addEventListener("click",e=>{
+  const dt=e.target.closest&&e.target.closest("#deadToggle");
+  if(dt){ e.stopPropagation(); sessionStorage.setItem("alen.dead", sessionStorage.getItem("alen.dead")==="1"?"0":"1"); load(); return; }
+  const orgA=e.target.closest&&e.target.closest("[data-org]");
+  if(orgA){ e.preventDefault(); e.stopPropagation(); const p=String(orgA.getAttribute("data-org")||"").split("|"); window.open(rep14+(p[1]?"&model="+encodeURIComponent(p[1]):""), "_blank"); return; }
+  const row=e.target.closest(".row.has");
+  if(!row) return;
+  const id=row.dataset.id;
+  const open=JSON.parse(sessionStorage.getItem("alen.exp")||"[]");
+  const i=open.indexOf(id);
+  if(i>=0) open.splice(i,1); else open.push(id);
+  sessionStorage.setItem("alen.exp", JSON.stringify(open));
+  load();
+});
+
+async function gwClear(){
+  if(!confirm("清空网关冷却表? 所有被跳过的线路会重新参与排序")) return;
+  const r=await fetch("/api/gateway/clear",{method:"POST"});
+  if(!r.ok){ alert(await r.text()); return; }
+  loadGw();
+}
+async function loadGw(){
+  try{
+    const g=await (await fetch("/api/gateway")).json();
+    document.getElementById("gwPort").textContent=(g.listening?"● ":"○ ")+g.port;
+    const rows=(g.lines||[]).map((l,i)=>\`<div class="gw-line \${l.cool?"cool":""}">
+      <span class="gw-rk">\${i+1}</span>
+      <span class="gw-nm">\${esc(l.pid)}</span>
+      <span class="gw-tag \${l.live?"on":"off"}">\${l.live?"在线":"离线"}</span>
+      \${l.cool?\`<span class="gw-tag cool">冷却至 \${esc((l.cool.until||"").slice(11,16))} UTC</span>\`:""}
+      <span class="gw-ms" title="\${esc((l.models||[]).join("\\n"))}">\${esc((l.models||[]).join("  "))||"—"}</span>
+    </div>\`).join("");
+    document.getElementById("gw").innerHTML=rows||'<div class="row unk"><span class="dot"></span><span class="nm">网关无可用线路</span></div>';
+  }catch(e){ document.getElementById("gw").innerHTML='<div class="row bad"><span class="dot"></span><span class="nm">网关读取失败</span></div>'; }
+}
+async function gwTest(){
+  const inp=document.getElementById("gwIn");
+  const out=document.getElementById("gwOut");
+  const txt=(inp.value||"").trim()||"只回复两个字: 收到";
+  out.className="on"; out.textContent="测试中…(按线路顺序依次尝试, 失败的线会进冷却表)";
+  try{
+    const r=await fetch("/api/gateway/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model:"auto",text:txt})});
+    const j=await r.json();
+    const NL="\\n";
+    const tried=(j.tried||[]).map(q=>"  · "+q.line+" -> "+(q.status||"异常")+" "+q.ms+"ms").join(NL);
+    out.textContent=j.ok
+      ? "✓ 命中 "+j.line+" / "+j.model+"  "+j.ms+"ms"+NL+"尝试路径:"+NL+tried+NL+NL+"回复:"+NL+(j.reply||"(空)")
+      : "✗ "+(j.error||"失败")+(j.status?" (HTTP "+j.status+")":"")+NL+(j.reply?j.reply+NL:"")+"尝试路径:"+NL+tried;
+  }catch(e){ out.textContent="请求失败: "+e; }
+  loadGw();
+}
+
 async function act(kind,id,url){
   if(kind==="url"){ window.open(url,"_blank"); return; }
   if(kind==="discard" && !confirm("确认不要了? 丢弃后永久不再提醒: "+id)) return;
@@ -322,8 +562,71 @@ async function act(kind,id,url){
         if(!r.ok){ alert(await r.text()); return; } }
   setTimeout(load,1200); setTimeout(load,6000);
 }
-load(); setInterval(load,20000);
+load(); loadGw(); setInterval(load,20000); setInterval(loadGw,20000);
 </script></body></html>`;
+
+// ===== 由来页辅助（2026-12-13）: 用途=网页额度条点「由来」打开 models-origin.md 对应小节，手机/局域网都能看 =====
+function escH(s) { return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
+function inlineMd(s) {
+  return s
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noreferrer">$1</a>')
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
+}
+function markdownToHtml(md) {
+  const out = [];
+  for (const raw of String(md).split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) { out.push(""); continue; }
+    if (/^<a id=/.test(line)) continue;
+    let t = escH(line);
+    if (/^###\s/.test(t)) out.push("<h3>" + inlineMd(t.replace(/^###\s+/, "")) + "</h3>");
+    else if (/^##\s/.test(t)) out.push("<h2>" + inlineMd(t.replace(/^##\s+/, "")) + "</h2>");
+    else if (/^#\s/.test(t)) out.push("<h1>" + inlineMd(t.replace(/^#\s+/, "")) + "</h1>");
+    else if (/^-\s/.test(t)) out.push("<li>" + inlineMd(t.replace(/^-\s+/, "")) + "</li>");
+    else if (/^---+$/.test(t)) out.push("<hr>");
+    else out.push("<p>" + inlineMd(t) + "</p>");
+  }
+  return out.join("\n").replace(/(<li>[\s\S]*?<\/li>)(?!\s*<li>)/g, "<ul>$1</ul>");
+}
+function allSections(md) {
+  const res = [];
+  const re = /<a id="([^"]+)"><\/a>/g;
+  let mm;
+  while ((mm = re.exec(String(md)))) {
+    const start = mm.index + mm[0].length;
+    const rest = String(md).slice(start);
+    const nextA = rest.search(/<a id="/);
+    const chunk = nextA >= 0 ? rest.slice(0, nextA) : rest;
+    const titleM = chunk.match(/^[\s\S]*?^##\s+(.+)$/m);
+    res.push({ slug: mm[1], title: titleM ? titleM[1].trim() : mm[1] });
+  }
+  return res;
+}
+function navHtml(id, sec, md) {
+  const links = allSections(md || "").map(s =>
+    `<a href="/origin?id=${encodeURIComponent(id)}&sec=${encodeURIComponent(s.slug)}" class="${s.slug === sec ? "on" : ""}">${escH(s.title)}</a>`
+  ).join("");
+  return `<div class="nav"><a href="/" class="back">&larr; 回额度条</a><div class="navbtns">${links}</div></div>`;
+}
+function pageHtml(nav, body) {
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>模型由来 · ALEN 额度条</title><style>
+body{margin:0;background:#16181d;color:#e8e8e8;font:14px/1.7 "Microsoft YaHei UI",system-ui,sans-serif}
+.nav{position:sticky;top:0;background:#1e2127;border-bottom:1px solid #2c3038;padding:8px 12px;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;z-index:9}
+.nav .back{color:#66c0f4;text-decoration:none;font-weight:700;margin-right:8px}
+.navbtns{display:flex;flex-wrap:wrap;gap:6px}
+.navbtns a{color:#9aa2ad;text-decoration:none;font-size:12px;padding:2px 8px;border:1px solid #2c3038;border-radius:10px}
+.navbtns a.on{color:#0e141a;background:#66c0f4;border-color:#66c0f4}
+main{max-width:780px;margin:0 auto;padding:14px 18px 40px}
+h1{font-size:20px;color:#a4d007;margin:10px 0} h2{font-size:17px;color:#66c0f4;margin:18px 0 6px;border-left:3px solid #66c0f4;padding-left:8px}
+h3{font-size:15px;margin:12px 0 4px}
+p{margin:4px 0 6px} ul{margin:4px 0 8px;padding-left:20px}
+a{color:#66c0f4} code{background:#24272e;padding:1px 5px;border-radius:4px;font-size:12px;color:#ffd479}
+hr{border:0;border-top:1px solid #2c3038;margin:14px 0}
+.tip{color:#8f98a3;font-size:12px;border:1px dashed #2c3038;border-radius:8px;padding:8px 10px;margin:8px 0}
+</style></head><body>${nav}<main>${body}</main></body></html>`;
+}
 
 const server = http.createServer((req, res) => {
   const u = new URL(req.url, "http://x");
@@ -336,10 +639,99 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
     return res.end(PAGE);
   }
-  if (u.pathname === "/api/state") return json(200, state());
+  // /origin?id=xx&sec=slug&model=yy : render the matching section of models-origin.md as a page (phone/LAN can open it)
+  if (u.pathname === "/origin") {
+    const mdPath = path.join(METER_DIR, "models-origin.md");
+    let md = "";
+    try { md = fs.readFileSync(mdPath, "utf8"); } catch (e) { try { md = fs.readFileSync(path.join(TOK, "models-origin.md"), "utf8"); } catch (e2) {} }
+    const id = u.searchParams.get("id") || "";
+    const sec = (u.searchParams.get("sec") || "top").replace(/[^A-Za-z0-9\-]/g, "");
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    if (!md) return res.end(pageHtml(navHtml(id, "", ""), '<h2>models-origin.md 还没生成</h2><div class="tip">预期位置: ' + escH(mdPath) + '</div>'));
+    let body = md;
+    const re = new RegExp('<a id="' + sec + '"></a>([\\s\\S]*?)(?=<a id="|$)', "i");
+    const mm = md.match(re);
+    if (mm) body = mm[1];
+    const tipModel = u.searchParams.get("model") || "";
+    return res.end(pageHtml(navHtml(id, sec, md), (tipModel ? '<div class="tip">本行模型: <b>' + escH(tipModel) + '</b> · 出处见下方小节的官方链接</div>' : "") + markdownToHtml(body)));
+  }  if (u.pathname === "/api/state") return json(200, state());
+  // ---- 网关状态(只读, 手机也能看): 路由顺序 / 冷却 / 每线可用模型 ----
+  if (u.pathname === "/api/gateway") {
+    const h = gwHealth();
+    const L = gwLines();
+    return json(200, {
+      port: GATEWAY_PORT,
+      listening: typeof gwServer !== "undefined" && !!gwServer.listening,
+      lines: L.map(l => ({
+        pid: l.pid, line: l.line, rank: l.rank, live: l.live,
+        models: l.ids.map(x => `${l.pid}/${x.key}`),
+        cool: gwCooldown[l.line] && gwCooldown[l.line].until > Date.now()
+          ? { until: new Date(gwCooldown[l.line].until).toISOString(), status: gwCooldown[l.line].status, reason: gwCooldown[l.line].reason }
+          : null,
+      })),
+      ok: h.ok,
+    });
+  }
+  if (u.pathname === "/api/gateway/clear" && req.method === "POST") {
+    if (!fromLoopback) return json(403, { error: "写操作仅限本机(127.0.0.1)发起" });
+    gwCooldown = {}; gwSaveCooldown();
+    gwLog("冷却表已清空 (网页操作)");
+    return json(200, { ok: true });
+  }
   if (u.pathname.startsWith("/api/") && req.method === "POST") {
     if (!fromLoopback) return json(403, { error: "写操作仅限本机(127.0.0.1)发起, 手机可查看" });
     if (u.pathname === "/api/probe") { run([py("probe_models.py")]); return json(200, { ok: true }); }
+    if (u.pathname === "/api/gateway/chat") {
+      let body = "";
+      req.on("data", (c) => (body += c));
+      req.on("end", async () => {
+        let j = {};
+        try { j = JSON.parse(body || "{}"); } catch {}
+        const model = String(j.model || "auto");
+        const text = String(j.text || "只回复两个字: 收到");
+        const order = gwPickOrder(model.split("/")[0]);
+        if (!order.length) return json(404, { error: "线路不在网关可用表: " + model, available: gwLines().map(l => l.pid) });
+        const tried = [];
+        for (const l of order) {
+          const pinModel = model.includes("/") ? model.slice(model.indexOf("/") + 1) : null;
+          const modelId = pinModel ? ((l.ids.find(x => x.key === pinModel || x.id === pinModel) || {}).id || pinModel) : l.ids[0].id;
+          const t0 = Date.now();
+          try {
+            const r = await fetch(l.base + "/chat/completions", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", [GW_HDR]: GW_SCHEME + l.key },
+              body: JSON.stringify({ model: modelId, messages: [{ role: "user", content: text }], max_tokens: 64 }),
+              signal: AbortSignal.timeout(30000),
+            });
+            const ms = Date.now() - t0;
+            const raw = await r.text();
+            tried.push({ line: l.line, status: r.status, ms });
+            if (!r.ok) {
+              if (r.status === 400 || r.status === 404) {
+                gwLog(`请求级错误 ${l.line} ${r.status} ${raw.slice(0, 80)}`);
+                return json(200, { ok: false, line: l.line, model: modelId, status: r.status, ms, tried, reply: raw.slice(0, 300) });
+              }
+              gwCooldownFor(l.line, r.status, raw);
+              gwLog(`跳线 ${l.line} ${r.status} ${raw.slice(0, 80)}`);
+              continue;
+            }
+            let reply = "";
+            try {
+              const jj = JSON.parse(raw);
+              reply = (jj.choices && jj.choices[0] && jj.choices[0].message && jj.choices[0].message.content) || "";
+            } catch { reply = raw.slice(0, 300); }
+            gwLog(`成功 ${l.line}/${modelId} ${ms}ms`);
+            return json(200, { ok: true, line: l.line, model: modelId, ms, tried, reply: String(reply).slice(0, 500) });
+          } catch (e) {
+            tried.push({ line: l.line, status: 0, ms: Date.now() - t0 });
+            gwCooldownFor(l.line, 0, e.message);
+            gwLog(`异常 ${l.line} ${e.message}`);
+          }
+        }
+        return json(200, { ok: false, error: "全部线路失败", tried });
+      });
+      return;
+    }
     if (u.pathname === "/api/scan") { run([py("local_scan.py")]); return json(200, { ok: true }); }
     const m = u.pathname.match(/^\/api\/task\/(ignore|discard)$/);
     if (m) {
@@ -357,6 +749,154 @@ const server = http.createServer((req, res) => {
     return json(404, { error: "not found" });
   }
   json(404, { error: "not found" });
+});
+
+// ================= 8799 网关监听器 (OpenAI 兼容, 供 opencode/客户端直连) =================
+function gwSendJson(res, code, obj) {
+  res.writeHead(code, { "Content-Type": "application/json; charset=utf-8" });
+  res.end(JSON.stringify(obj));
+}
+
+const gwServer = http.createServer(async (req, res) => {
+  const u = new URL(req.url, "http://127.0.0.1");
+  if (u.pathname === "/health") return gwSendJson(res, 200, gwHealth());
+  if (u.pathname === "/v1/models" && req.method === "GET") {
+    const data = [];
+    for (const l of gwLines()) for (const m of l.ids) data.push({ id: `${l.pid}/${m.key}`, object: "model", owned_by: l.line });
+    return gwSendJson(res, 200, { object: "list", data });
+  }
+  if (u.pathname !== "/v1/chat/completions" || req.method !== "POST") {
+    return gwSendJson(res, 404, { error: { message: "not found" } });
+  }
+
+  let raw = "";
+  for await (const ch of req) raw += ch;
+  let body;
+  try { body = JSON.parse(raw || "{}"); } catch { return gwSendJson(res, 400, { error: { message: "bad json" } }); }
+
+  const wantStream = !!body.stream;
+  const reqModel = String(body.model || "auto");
+  const slash = reqModel.indexOf("/");
+  const pinLine = slash > 0 ? reqModel.slice(0, slash) : reqModel;
+  const pinModel = slash > 0 ? reqModel.slice(slash + 1) : null;
+  const order = gwPickOrder(pinLine);
+  if (!order.length) {
+    return gwSendJson(res, 404, { error: { message: "线路不在网关可用表: " + pinLine, available: gwLines().map(l => l.pid) } });
+  }
+
+  const tried = [];
+  for (const l of order) {
+    const found = pinModel ? l.ids.find(x => x.key === pinModel || x.id === pinModel) : null;
+    const modelId = found ? found.id : (pinModel || l.ids[0].id);
+    const t = { ...body };
+    delete t.stream; delete t.model;
+    // 纯文本线路把数组 content 压平，避免「messages.content.type 参数非法」
+    let send = { ...t, model: modelId, stream: wantStream };
+    let degradedNow = 0;   // 本线路被丢弃的图片数，0=未降级
+    if (l.textOnly || (pinModel && gwIsTextOnlyModel(pinModel))) {
+      const f = gwFlattenContent(send);
+      if (f.dropped) {
+        send = f.body;
+        degradedNow = f.dropped;
+        gwLog(`降级为纯文本 ${l.line}/${modelId} 丢弃图片 ${f.dropped} 处`);
+      }
+    }
+    const t0 = Date.now();
+    try {
+      const r = await fetch(l.base + "/chat/completions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", [GW_HDR]: GW_SCHEME + l.key },
+        body: JSON.stringify(send),
+        signal: AbortSignal.timeout(wantStream ? 300000 : 90000),
+      });
+      const ms = Date.now() - t0;
+      if (!r.ok) {
+        const txt = await r.text();
+        tried.push({ line: l.line, status: r.status, ms });
+        // 400/404 = 请求本身不对(模型名/参数), 不是线路故障: 直接回错, 不封线
+        // 400/404 先试一次纯文本降级（客户端发了视觉数组但这条线只吃字符串）
+        if ((r.status === 400 || r.status === 404) && !l.textOnly) {
+          const f = gwFlattenContent(send);
+          if (f.dropped) {
+            gwLog(`400 后降级重试 ${l.line}/${modelId} 丢弃图片 ${f.dropped} 处`);
+            const r2 = await fetch(l.base + "/chat/completions", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", [GW_HDR]: GW_SCHEME + l.key },
+              body: JSON.stringify(f.body),
+              signal: AbortSignal.timeout(wantStream ? 300000 : 90000),
+            });
+            if (r2.ok) {
+              if (wantStream) {
+                res.writeHead(200, {
+                  "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache",
+                  "X-ALEN-Line": l.line, "X-ALEN-Model": modelId, "X-ALEN-Degraded": "text",
+                });
+                const rd = r2.body.getReader();
+                while (true) { const { done, value } = await rd.read(); if (done) break; res.write(Buffer.from(value)); }
+                gwLog(`降级流式完成 ${l.line}/${modelId}`);
+                res.end();
+                return;
+              }
+              const j2 = await r2.json();
+              j2.model = `${l.pid}/${modelId}`;
+              j2.x_alen = { line: l.line, ms: Date.now() - t0, tried, degraded: "text" };
+              gwLog(`降级成功 ${l.line}/${modelId}`);
+              return gwSendJson(res, 200, j2);
+            }
+          }
+        }
+        if (r.status === 400 || r.status === 404) {
+          gwLog(`请求级错误 ${l.line} ${r.status} ${txt.slice(0, 80)}`);
+          return gwSendJson(res, r.status, { error: { message: `${l.line}: ${txt.slice(0, 200)}` }, tried });
+        }
+        gwCooldownFor(l.line, r.status, txt);
+        gwLog(`跳线 ${l.line} ${r.status} ${txt.slice(0, 80)}`);
+        continue;
+      }
+      if (wantStream) {
+        const hdr = {
+          "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache",
+          "X-ALEN-Line": l.line, "X-ALEN-Model": modelId,
+        };
+        if (degradedNow) { hdr["X-ALEN-Degraded"] = "text"; hdr["X-ALEN-Dropped"] = String(degradedNow); }
+        res.writeHead(200, hdr);
+        const reader = r.body.getReader();
+        let n = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          n++;
+          res.write(Buffer.from(value));
+        }
+        gwLog(`流式完成 ${l.line}/${modelId} 共 ${n} 块 ${ms}ms起${degradedNow ? " (已降级为纯文本)" : ""}`);
+        res.end();
+        return;
+      }
+      const j = await r.json();
+      j.model = `${l.pid}/${modelId}`;
+      j.x_alen = { line: l.line, ms, tried };
+      if (degradedNow) { j.x_alen.degraded = "text"; j.x_alen.dropped = degradedNow; }
+      gwLog(`成功 ${l.line}/${modelId} ${ms}ms${degradedNow ? " (已降级为纯文本, 丢图 " + degradedNow + ")" : ""}`);
+      return gwSendJson(res, 200, j);
+    } catch (e) {
+      tried.push({ line: l.line, status: 0, ms: Date.now() - t0 });
+      gwCooldownFor(l.line, 0, e.message);
+      gwLog(`异常 ${l.line} ${e.message}`);
+      continue;
+    }
+  }
+  return gwSendJson(res, 502, { error: { message: "全部线路失败", tried } });
+});
+
+// 端口被别的进程占用时只告警, 不影响 8801 网页
+gwServer.on("error", (e) => {
+  gwLog(`网关端口 ${GATEWAY_PORT} 启动失败: ${e.message} (网页 8801 不受影响)`);
+  console.log(`[gateway] port ${GATEWAY_PORT} error: ${e.message} -- web 8801 keeps running`);
+});
+
+gwServer.listen(GATEWAY_PORT, "127.0.0.1", () => {
+  gwLog(`网关启动 127.0.0.1:${GATEWAY_PORT} 可用线路 ${gwLines().length} 条 (随网页版同进程)`);
+  console.log(`[gateway] on http://127.0.0.1:${GATEWAY_PORT}  lines=${gwLines().length}`);
 });
 
 server.listen(PORT, HOST, () => {

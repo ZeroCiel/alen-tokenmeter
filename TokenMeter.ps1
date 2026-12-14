@@ -33,6 +33,25 @@ try{
   }
 }catch{}
 $CUSTJSON= Join-Path $TOKDIR 'custom-providers.json'
+# [2026-12-13 面板重做] 额度条显示设置持久化。用途: 让用户自己决定「额度条显示几条线 / 是否把已断线+需付费线也显示出来」,
+#   重启后仍生效。缺省 showDead=true / maxRows=6 = 用户口径「保持 6 个红线左右, 按设置要求允许显示」。
+$METERCFG = Join-Path $TOKDIR 'meter-settings.json'
+$script:cfg = @{ showDead = $true; maxRows = 6; heightPct = 60 }
+function Save-MeterCfg {
+  try{ [IO.File]::WriteAllText($METERCFG, ($script:cfg | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding($true))) }catch{}
+}
+function Read-MeterCfg {
+  try{
+    if(Test-Path $METERCFG){
+      $o = [IO.File]::ReadAllText($METERCFG, [Text.Encoding]::UTF8) | ConvertFrom-Json
+      foreach($k in @('showDead','maxRows','heightPct')){ if($null -ne $o.$k){ $script:cfg[$k] = $o.$k } }
+    }
+  }catch{}
+  # 2026-12-13: 面板高度比例(clamp 30..95)
+  try{ $p = [int]$script:cfg.heightPct; if($p -lt 30){ $p = 30 }; if($p -gt 95){ $p = 95 }; $script:cfg.heightPct = $p }catch{ $script:cfg.heightPct = 60 }
+}
+$script:NL = [string][char]10
+Read-MeterCfg
 
 function Read-Utf8Json([string]$p){
   try{
@@ -178,6 +197,47 @@ function Show-SettingsForm {
   $lb.Location=New-Object Drawing.Point(12,12); $lb.Size=New-Object Drawing.Size(200,364)
   $lb.BackColor=[Drawing.Color]::FromArgb(32,35,42); $lb.ForeColor=[Drawing.Color]::FromArgb(232,232,232)
   $sf.Controls.Add($lb); $script:setLb=$lb; $script:setSf=$sf
+
+  # [2026-12-13 面板重做 / 用户口径「保持 6 个红线左右的, 按设置要求允许显示」]
+  # 用途: 在这里调「额度条主条显示几条线」和「是否显示断线/需付费线路」, 决定后写 tokens\meter-settings.json 长期生效。
+  $cfgLbl = New-Object System.Windows.Forms.Label
+  $cfgLbl.Text='额度条显示'; $cfgLbl.AutoSize=$true; $cfgLbl.ForeColor=[Drawing.Color]::FromArgb(154,160,168)
+  $cfgLbl.Location=New-Object Drawing.Point(226,14); $sf.Controls.Add($cfgLbl)
+  $cfgNum = New-Object System.Windows.Forms.NumericUpDown
+  $cfgNum.Minimum=3; $cfgNum.Maximum=30; $cfgNum.Increment=1
+  $cfgNum.Value=[int]$script:cfg.maxRows
+  $cfgNum.Size=New-Object Drawing.Size(58,24); $cfgNum.Location=New-Object Drawing.Point(226,34)
+  $cfgNum.BackColor=[Drawing.Color]::FromArgb(32,35,42); $cfgNum.ForeColor=[Drawing.Color]::FromArgb(232,232,232)
+  $sf.Controls.Add($cfgNum)
+  $cfgNum2 = New-Object System.Windows.Forms.Label
+  $cfgNum2.Text='行（建议 6）'; $cfgNum2.AutoSize=$true; $cfgNum2.ForeColor=[Drawing.Color]::FromArgb(154,160,168)
+  $cfgNum2.Location=New-Object Drawing.Point(290,38); $sf.Controls.Add($cfgNum2)
+  $cfgChk = New-Object System.Windows.Forms.CheckBox
+  $cfgChk.Text='显示断线/需付费线路（面板底部）'; $cfgChk.AutoSize=$true; $cfgChk.Checked=[bool]$script:cfg.showDead
+  $cfgChk.ForeColor=[Drawing.Color]::FromArgb(232,232,232)
+  $cfgChk.Location=New-Object Drawing.Point(226,66); $sf.Controls.Add($cfgChk)
+
+  # 2026-12-13: 面板高度比例（屏幕工作区百分比）
+  $pctLbl = New-Object System.Windows.Forms.Label
+  $pctLbl.Text='面板高度占比'; $pctLbl.AutoSize=$true; $pctLbl.ForeColor=[Drawing.Color]::FromArgb(154,160,168)
+  $pctLbl.Location=New-Object Drawing.Point(226,96); $sf.Controls.Add($pctLbl)
+  $pctNum = New-Object System.Windows.Forms.NumericUpDown
+  $pctNum.Minimum=30; $pctNum.Maximum=95; $pctNum.Increment=5
+  $pctNum.Value=[int]$script:cfg.heightPct
+  $pctNum.Size=New-Object Drawing.Size(58,24); $pctNum.Location=New-Object Drawing.Point(226,116)
+  $pctNum.BackColor=[Drawing.Color]::FromArgb(32,35,42); $pctNum.ForeColor=[Drawing.Color]::FromArgb(232,232,232)
+  $sf.Controls.Add($pctNum)
+  $pctInfo = New-Object System.Windows.Forms.Label
+  $waNow = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+  $pctInfo.Text=('% 屏幕高 · 当前屏 ' + [int]($waNow.Height * [int]$script:cfg.heightPct / 100) + 'px')
+  $pctInfo.AutoSize=$true; $pctInfo.ForeColor=[Drawing.Color]::FromArgb(154,160,168)
+  $pctInfo.Location=New-Object Drawing.Point(290,120); $sf.Controls.Add($pctInfo)
+
+  $cfgSave = New-Object System.Windows.Forms.Button
+  $cfgSave.Text='保存显示设置'; $cfgSave.Size=New-Object Drawing.Size(100,26); $cfgSave.Location=New-Object Drawing.Point(226,150)
+  $cfgSave.BackColor=[Drawing.Color]::FromArgb(46,50,58); $cfgSave.ForeColor=[Drawing.Color]::FromArgb(232,232,232)
+  $cfgSave.FlatStyle='Flat'; $cfgSave.Add_Click({ $script:cfg.maxRows=[int]$cfgNum.Value; $script:cfg.showDead=[bool]$cfgChk.Checked; $script:cfg.heightPct=[int]$pctNum.Value; Save-MeterCfg; try{ [void](Build-Rows) }catch{}; try{ if($script:panelOpen){ [void](Update-MeterPanel); Set-PanelGeometry } }catch{}; Write-Log ('meter cfg saved: maxRows=' + $script:cfg.maxRows + ' showDead=' + $script:cfg.showDead + ' heightPct=' + $script:cfg.heightPct) })
+  $sf.Controls.Add($cfgSave)
 
   $script:refreshList = {
     $script:setLb.Items.Clear()
@@ -444,7 +504,6 @@ $script:webBtn.ForeColor=[Drawing.Color]::FromArgb(150,165,190)
 $script:webBtn.Font=New-Object Drawing.Font('Microsoft YaHei UI',7.5)
 $script:webBtn.Cursor='Hand'
 $script:webBtn.Add_Click({ try{ Start-Process 'http://127.0.0.1:8801/' }catch{ } })
-$tipTip.SetToolTip($script:webBtn,'打开网页版额度条 (http://127.0.0.1:8801/) —— 手机/局域网也能看')
 $f.Controls.Add($script:webBtn)
 
 # 百智每日领积分小控件（v1.7.0: 从标题栏移到百智云行内, 仅当日未领时出现）
@@ -489,6 +548,8 @@ $script:dragState = @{ on=$false; moved=$false; sx=0; sy=0; fx=0; fy=0 }
 
 $tipTip = New-Object System.Windows.Forms.ToolTip
 $tipTip.AutoPopDelay=20000; $tipTip.InitialDelay=300
+# 2026-12-13: webBtn 的 tooltip 必须挂在 $tipTip 创建之后(原先放在 447 行触发 InvokeMethodOnNull)
+$tipTip.SetToolTip($script:webBtn,'打开网页版额度条 (http://127.0.0.1:8801/) —— 手机/局域网也能看')
 
 $rebuild = New-Object System.Windows.Forms.Timer
 $rebuild.Interval = 20
@@ -1494,19 +1555,21 @@ function New-DrawerTaskRow([string]$tid,[string]$reason,[string]$act,[string]$ur
 
 # 标题栏右侧触发按钮: ◀AIR-Sora 向左展开侧边栏 / ▶收起; 收起状态下底色承担异常提醒(红/橙)
 $hdrBtn = New-Object System.Windows.Forms.Button
-$hdrBtn.Text='◀ AIR-Sora'
+# [2026-12-13 面板重做 / 用户口径] 标题栏右端由「◀ AIR-Sora」小圆按钮改为宽版「▾ 面板」入口:
+#   用途 = 一眼看出这是「展开/收起下方明细面板」的开关, 不再和椭圆挤在一起; 收起态底色仍承担异常提醒(红/橙)。
+$hdrBtn.Text='▾ 面板'
 $hdrBtn.AutoSize=$false
-$hdrBtn.Size=New-Object Drawing.Size(78,22)
-$hdrBtn.Location=New-Object Drawing.Point(($W-86),9)
+$hdrBtn.Size=New-Object Drawing.Size(96,24)
+$hdrBtn.Location=New-Object Drawing.Point(($W-104),8)
 $hdrBtn.FlatStyle='Flat'; $hdrBtn.FlatAppearance.BorderSize=0
 $hdrBtn.BackColor=[Drawing.Color]::FromArgb(46,50,58)
 $hdrBtn.ForeColor=[Drawing.Color]::FromArgb(124,156,255)
-$hdrBtn.Font=New-Object Drawing.Font('Microsoft YaHei UI',7.5)
+$hdrBtn.Font=New-Object Drawing.Font('Microsoft YaHei UI',8.25)
 $hdrBtn.Cursor='Hand'
-$hdrBtn.Add_Click({ Toggle-Drawer })
-$tipTip.SetToolTip($hdrBtn,'向左展开/收起 AIR-Sora 侧边栏（也可双击标题）; 收起时按钮变红/橙 = 有线路异常')
+$hdrBtn.Add_Click({ Toggle-MeterPanel })
+$tipTip.SetToolTip($hdrBtn,'展开/收起下方明细面板（由来 / 充值 / 可用率 / 工作台）; 收起时按钮变红/橙 = 有线路异常')
 $f.Controls.Add($hdrBtn)
-$title.Add_DoubleClick({ Toggle-Drawer })
+$title.Add_DoubleClick({ Toggle-MeterPanel })
 
 function Set-HdrBtnAlert {
   try{
@@ -1535,11 +1598,427 @@ function Set-SidebarGeometry([int]$p){
   $drawer.Location = New-Object Drawing.Point(0, 0)
   $drawer.Size = New-Object Drawing.Size($p, $f.Height)
   $title.Location   = New-Object Drawing.Point((12 + $p), 9)
-  $sub.Location     = New-Object Drawing.Point(($script:subX + $p), 11)
+  $sub.Location     = New-Object Drawing.Point(([int]($W - 104 - 6 - 212) + $p), 11)
   if($script:webBtn){ $script:webBtn.Location = New-Object Drawing.Point(((Get-UINum 'webBtnX' 150) + $p), 9) }
-  $hdrBtn.Location  = New-Object Drawing.Point(($W - 86 + $p), 9)
+  $hdrBtn.Location  = New-Object Drawing.Point(($W - 104 + $p), 8)
   $list.Location    = New-Object Drawing.Point($p, $HDR)
   $drawer.BringToFront()
+}
+
+# =====================================================================
+# [2026-12-13 面板重做 / 用户口径] 「由来 · 充值 · 展开」等明细移到底部, 点开折叠
+# 用途: ① 主条只留 6 行左右的线路(密度可控, 椭圆=副标不再被挤)
+#       ② 标题栏「▾ 面板」点开后, 窗体贴着主条左下方往下长出明细面板:
+#          顶端是「已移除/断线/需付费」线(按设置开关), 下面是每条可用线的
+#          由来/充值/可用率链接, 再下面 Air-Sora 工作台入口。
+#       ③ 面板与主条同宽同左缘, 不存在「压着椭圆」「圆太小」的问题。
+# 数据: 全部来自 Build-Rows 捕获的 $script:recLines / TOKENS.json, 同一口径。
+# =====================================================================
+$script:hdrH = 302   # 收起态主条高度(标题栏+6行左右), Toggle 用它算面板高
+$script:panelDeadOpen = $false   # 断线段默认折叠(用户口径「点开折叠了入口」)
+$script:panelOpen = $false
+# 2026-12-13: 默认展开面板到 890px（底部放托盘快捷启动）
+$script:launchStatus = @{}
+$script:panelH    = 0
+$script:panel     = New-Object System.Windows.Forms.Panel
+$script:panel.BackColor = [Drawing.Color]::FromArgb(18,20,25)
+# [2026-12-13] 手动竖向滚动: AutoScroll 在内容高于面板时会自行裁剪, 14 条断线线会漏显; 改由 VScrollBar 控制 Panel.Top
+$script:panel.AutoScroll = $false
+$script:panel.Visible = $false
+$script:panelScroll = New-Object System.Windows.Forms.VScrollBar
+$script:panelScroll.Visible = $false
+$script:panelScroll.Width = 14
+$f.Controls.Add($script:panelScroll)
+$script:panelBaseTop = 0
+$script:panelScroll.Add_ValueChanged({ try{ $script:panel.Top = -[int]$script:panelScroll.Value }catch{} })
+$script:panel.Add_Paint({
+  param($s,$e)
+  $g = $e.Graphics
+  $pn = New-Object Drawing.Pen([Drawing.Color]::FromArgb(42,47,56))
+  [void]$g.DrawLine($pn, 0, 0, ($s.Width-1), 0)
+  $pn.Dispose()
+})
+$f.Controls.Add($script:panel)
+
+# 2026-12-13: 底部固定托盘快捷启动栏（Dock=Bottom，永远贴在面板底部，填补下方空白）
+$script:launchBar = New-Object System.Windows.Forms.Panel
+$script:launchBar.Dock = 'Bottom'
+$script:launchBar.Height = 112
+$script:launchBar.BackColor = [Drawing.Color]::FromArgb(26,28,33)
+$script:launchBar.Visible = $false
+$lbTitle = New-Object System.Windows.Forms.Label
+$lbTitle.Text = '托盘快捷启动 · 一键拉起（按使用频率排序）'
+$lbTitle.AutoSize = $false
+$lbTitle.Size = New-Object Drawing.Size(($W - 24), 16)
+$lbTitle.Location = New-Object Drawing.Point(12, 4)
+$lbTitle.Font = New-Object Drawing.Font('Microsoft YaHei UI',7.75,[Drawing.FontStyle]::Bold)
+$lbTitle.ForeColor = [Drawing.Color]::FromArgb(110,116,126)
+$lbTitle.BackColor = [Drawing.Color]::Transparent
+$script:launchBar.Controls.Add($lbTitle)
+
+$script:launchItems = @(
+  @{ Name='OpenCode';         Tip='启动 OpenCode 桌面版（使用最频繁：本机 223 个会话 / 近 7 天 77 个）'; Exe='C:\Users\Administrator\AppData\Local\Programs\ai.opencode.desktop\OpenCode.exe'; Dir='C:\Users\Administrator\AppData\Local\Programs\ai.opencode.desktop' },
+  @{ Name='ZCode';            Tip='启动 ZCode 4.0.0（日常高频）'; Exe='C:\Users\Administrator\AppData\Local\Programs\ZCode\ZCode.exe'; Dir='C:\Users\Administrator\AppData\Local\Programs\ZCode' },
+  @{ Name='AutoClaw';         Tip='启动 AutoClaw（自动执行 / 任务轮转）'; Exe='C:\Users\Administrator\AppData\Local\Programs\AutoClaw2\AutoClaw2.exe'; Dir='C:\Users\Administrator\AppData\Local\Programs\AutoClaw2' },
+  @{ Name='DeepSeek Harness'; Tip='启动 DeepSeek Harness 小赫全功能版'; Exe='C:\Users\Administrator\AppData\Local\Programs\DeepSeek Harness\DeepSeek Harness.exe'; Dir='C:\Users\Administrator\AppData\Local\Programs\DeepSeek Harness' }
+)
+  # [2026-12-14] 托盘快捷启动：图标网格（横向，每格=图标+名称，运行中/未启动用颜色区分）
+  $gx = 16; $gy = 24
+  $gw = 96; $gh = 76
+  $ci = 0
+  foreach($li in $script:launchItems){
+    $exePath = [string]$li.Exe
+    $dirPath = [string]$li.Dir
+    $bx = $gx + ($ci % 4) * ($gw + 8)
+    $by = $gy + [int][Math]::Floor($ci / 4) * ($gh + 6)
+    $grp = New-Object System.Windows.Forms.Panel
+    $grp.BackColor = [Drawing.Color]::FromArgb(32,34,40)
+    $grp.Size = New-Object Drawing.Size($gw, $gh)
+    $grp.Location = New-Object Drawing.Point($bx, $by)
+    $grp.Cursor = [System.Windows.Forms.Cursors]::Hand
+    # 图标（从 Exe 提取，缺失画灰块）
+    $pb = New-Object System.Windows.Forms.PictureBox
+    $pb.SizeMode = 'CenterImage'
+    $pb.Size = New-Object Drawing.Size(44, 44)
+    $pb.Location = New-Object Drawing.Point(([int]($gw/2) - 22), 4)
+    $pb.BackColor = [Drawing.Color]::Transparent
+    try{
+      if(Test-Path -LiteralPath $exePath){
+        $ic = [System.Drawing.Icon]::ExtractAssociatedIcon($exePath)
+        if($ic){ $pb.Image = ($ic.ToBitmap()).GetThumbnailImage(44,44,$null,[IntPtr]::Zero) }
+      }
+    }catch{ }
+    if($null -eq $pb.Image){
+      $pb.Image = $null
+      $pb.BackColor = [Drawing.Color]::FromArgb(70,70,80)
+      $pb.Paint.Add({ param($s,$e) $e.Graphics.DrawString('?'.ToString(), (New-Object Drawing.Font('Microsoft YaHei UI',14)), ([Drawing.Brushes]::White), 12, 10) })
+    }
+    $grp.Controls.Add($pb)
+    # 名称
+    $nm = New-Object System.Windows.Forms.Label
+    $nm.Text = [string]$li.Name
+    $nm.AutoSize = $false; $nm.TextAlign = 'MiddleCenter'
+    $nm.Size = New-Object Drawing.Size($gw, 16)
+    $nm.Location = New-Object Drawing.Point(0, 52)
+    $nm.Font = New-Object Drawing.Font('Microsoft YaHei UI',7.5)
+    $nm.ForeColor = [Drawing.Color]::FromArgb(200,205,214)
+    $nm.BackColor = [Drawing.Color]::Transparent
+    $grp.Controls.Add($nm)
+    # 状态小字（运行中绿 / 未启动灰 / 缺失红）
+    $st = New-Object System.Windows.Forms.Label
+    $st.AutoSize = $false; $st.TextAlign = 'MiddleCenter'
+    $st.Size = New-Object Drawing.Size($gw, 14)
+    $st.Location = New-Object Drawing.Point(0, 64)
+    $st.Font = New-Object Drawing.Font('Microsoft YaHei UI',7)
+    $st.BackColor = [Drawing.Color]::Transparent
+    $st.ForeColor = [Drawing.Color]::FromArgb(120,126,138)
+    $grp.Controls.Add($st)
+    # 点击启动
+    $grp.Tag = @{ exe = $exePath; dir = $dirPath }
+    $grp.Add_Click({ param($s,$e) try{ $tgt = $s.Tag; Start-Process -FilePath ([string]$tgt.exe) -WorkingDirectory ([string]$tgt.dir); Write-Log ('launch: ' + [string]$tgt.exe) }catch{ Write-Log ('launch failed: ' + $_.Exception.Message) } })
+    $tipTip.SetToolTip($grp, ([string]$li.Tip + "`n" + $exePath))
+    $script:launchBar.Controls.Add($grp)
+    $script:launchStatus[$grp] = $st
+    $ci++
+  }
+# 2026-12-14 修: launchBar 之前从未加入窗体, 导致托盘栏根本不显示
+$f.Controls.Add($script:launchBar)
+
+# 2026-12-13: 刷新托盘快捷启动行的「运行中/未启动/缺失」状态
+function Update-LaunchStatus {
+  try{
+    foreach($kv in @($script:launchStatus.GetEnumerator())){
+      $lb = $kv.Key; $st = $kv.Value
+      if($null -eq $lb -or $null -eq $st){ continue }
+      $tgt = $lb.Tag
+      if(-not $tgt){ continue }
+      $exePath = [string]$tgt.exe
+      if(-not (Test-Path -LiteralPath $exePath)){
+        $st.Text = '缺失'
+        $st.ForeColor = [Drawing.Color]::FromArgb(255,82,82)
+        continue
+      }
+      $pname = [System.IO.Path]::GetFileNameWithoutExtension($exePath)
+      $isRun = @(Get-Process -Name $pname -ErrorAction SilentlyContinue).Count -gt 0
+      $st.Text = if($isRun){ '运行中' } else { '未启动' }
+      $stColor = [Drawing.Color]::FromArgb(120,126,138); if($isRun){ $stColor = [Drawing.Color]::FromArgb(61,220,132) }
+      $st.ForeColor = $stColor
+    }
+  }catch{ }
+}
+
+function Get-PanelSection([string]$title){
+  $l = New-Object System.Windows.Forms.Label
+  $l.Text = $title; $l.AutoSize = $false
+  $l.Size = New-Object Drawing.Size(($W - 32), 16)
+  $l.Font = New-Object Drawing.Font('Microsoft YaHei UI',7.75,[Drawing.FontStyle]::Bold)
+  $l.ForeColor = [Drawing.Color]::FromArgb(110,116,126)
+  $l.BackColor = [Drawing.Color]::Transparent
+  return $l
+}
+
+function Get-PanelLink([string]$text,[string]$tip,[scriptblock]$act,[string]$fgKey){
+  $l = New-Object System.Windows.Forms.Label
+  $l.Text = $text; $l.AutoSize = $false
+  $l.Size = New-Object Drawing.Size(($W - 32), 20)
+  $l.Font = New-Object Drawing.Font('Microsoft YaHei UI',8.25)
+  $fg = $C.dim
+  if($fgKey -eq 'blue'){ $fg = [Drawing.Color]::FromArgb(102,192,244) }
+  elseif($fgKey -eq 'green'){ $fg = $C.green }
+  elseif($fgKey -eq 'red'){ $fg = $C.red }
+  elseif($fgKey -eq 'orange'){ $fg = $C.orange }
+  $l.ForeColor = $fg
+  $l.BackColor = [Drawing.Color]::Transparent
+  $l.Cursor = [System.Windows.Forms.Cursors]::Hand
+  $l.Add_Click($act)
+  if($tip){ $tipTip.SetToolTip($l,$tip) }
+  return $l
+}
+
+# 每行线 -> (名称, 状态短词, 充值/控制台 URL, 历史用量链接)
+$script:chargeUrl = @{
+  'zhipu'            = 'https://open.bigmodel.cn/usercenter/apikeys'
+  'free-amd'         = 'https://developer.amd.com.cn/radeon/'
+  'modelscope'       = 'https://www.modelscope.cn/my/myaccesstoken'
+  'tokenrouter'      = 'https://api.tokenrouter.com/'
+  'baizhi'           = 'https://ai-models.app.baizhi.cloud/'
+  'opencode-zen-builtin' = 'https://opencode.ai/'
+  'deepseek-official'= 'https://platform.deepseek.com/usage'
+  'moma-deepseek'    = 'https://ecloud.10086.cn/'
+  'scnet-maas'       = 'https://api.scnet.cn/'
+  'scnet-tokenplan'  = 'https://www.scnet.cn/home/subject/maas/index.html'
+  'gitcode-codingplan' = 'https://atomgit.com/'
+  'qiniu-conatus'    = 'https://portal.qiniu.com/ai-inference/api-key'
+  'apinex'           = 'https://apinex.io/'
+  'fulu'             = 'https://fulu.ai/'
+  'ruizhixiong'      = 'https://ai.cyai.asia/'
+  'groq'             = 'https://console.groq.com/keys'
+  'openai-gemini'    = 'https://platform.openai.com/usage'
+}
+
+function Show-PanelSection([string]$title,[int]$y){
+  $l = Get-PanelSection $title
+  $l.Location = New-Object Drawing.Point(12,$y)
+  $script:panel.Controls.Add($l)
+  return ($y + 18)
+}
+
+function Update-PanelScroll {
+  # 面板可视高 < 内容高时显示竖向滚动条(宽 14, 贴窗口底右缘); 内容高度用 panelNeedH
+  if(-not $script:panelH -or $script:panelH -le 0){ $script:panelScroll.Visible = $false; return }
+  $contentH = [int]$script:panelNeedH
+  if($contentH -gt $script:panelH){
+    $script:panelScroll.Visible = $true
+    $script:panelScroll.Location = New-Object Drawing.Point(($W - 14), $f.Height - $script:panelH)
+    $script:panelScroll.Size = New-Object Drawing.Size(14, $script:panelH)
+    $script:panelScroll.Minimum = 0
+    $script:panelScroll.Maximum = [int]($contentH - 1)
+    $script:panelScroll.LargeChange = [int][Math]::Max(1, $script:panelH - 20)
+    $script:panelScroll.SmallChange = 20
+    if($script:panelScroll.Value -gt $script:panelScroll.Maximum){ $script:panelScroll.Value = 0 }
+    $script:panel.Width = $W - 14
+    $script:panel.Top = -[int]$script:panelScroll.Value
+  }else{
+    $script:panelScroll.Visible = $false
+    $script:panelScroll.Value = 0
+    $script:panel.Width = $W
+    $script:panel.Top = 0
+  }
+}
+function Update-MeterPanel {
+  # 重建明细面板内容(每次 Build-Rows / 开关切换后调用)
+  try{
+    $script:panel.Controls.Clear()
+    $y = 8
+    $live = @($script:recLines | Where-Object { $_.id -ne '__removed__' -and ([string]$_.id) -notlike 'rm:*' })
+    $dead = @($script:removedBuf)
+
+    # 段 1: 断线/需付费线 —— 默认折叠成一行入口(用户口径「点开折叠了入口」), 点标题展开/收起明细
+    $deadOpen = [bool]$script:panelDeadOpen -and [bool]$script:cfg.showDead -and $dead.Count -gt 0
+    if([bool]$script:cfg.showDead -and $dead.Count -gt 0){
+      $arrow = [string][char]0x25B8; if($deadOpen){ $arrow = [string][char]0x25BE }
+      $hdTxt = $arrow + '   断线 / 需付费线路（' + $dead.Count + ' 条 · 点击'
+      if($deadOpen){ $hdTxt += '收起' }else{ $hdTxt += '展开' }
+      $hdTxt += '）'
+      $hdTip = '这些线路已在 TOKENS.json 标记为 removed(断线/到期/需付费), 不参与调用; 展开后可点名字看由来、点充值进控制台; 续费/修复后去掉 removed 标记即回到主条'
+      $hd = Get-PanelLink $hdTxt $hdTip ({ param($s2,$e) try{ $sc0 = 0; try{ $sc0 = [int]$script:panelScroll.Value }catch{}; $script:panelDeadOpen = -not [bool]$script:panelDeadOpen; [void](Update-MeterPanel); if($script:panelOpen){ Set-PanelGeometry }; try{ $script:panelScroll.Value = [Math]::Min($sc0, [Math]::Max(0, [int]$script:panelScroll.Maximum)) }catch{} }catch{ Write-Log ('dead fold failed: ' + $_.Exception.Message) } }) 'orange'
+      $hd.Size = New-Object Drawing.Size(($W - 24), 20)
+      $hd.Location = New-Object Drawing.Point(12,$y)
+      $script:panel.Controls.Add($hd)
+      $y += 20
+      if($deadOpen){
+        foreach($rm in $dead){
+          $rname = $shortNames[$rm.id]; if(-not $rname){ $rname = $rm.id }
+          $rreason = [string]$rm.status
+          if($rreason -like 'removed-*'){ $rreason = $rreason.Substring(8) }
+          $rtip = [string]$rm.provider
+          if($rm.expires_at){ $rtip += "`n到期: " + $rm.expires_at }
+          if($rm.retire_note){ $rtip += "`n移除原因: " + [string]$rm.retire_note }
+          if($rm.reactivate_when){ $rtip += "`n恢复条件: " + [string]$rm.reactivate_when }
+          $cu = $script:chargeUrl[[string]$rm.id]
+          $l = Get-PanelLink ('      ● ' + $rname) $rtip ({ param($s2,$e) try{ Open-OriginLink ([string]$s2.Tag) '' }catch{} }) 'red'
+          $l.Tag = [string]$rm.id
+          $l.Size = New-Object Drawing.Size(($W - 24 - 110), 20)
+          $l.Location = New-Object Drawing.Point(24,$y)
+          $script:panel.Controls.Add($l)
+          $rs = New-Object System.Windows.Forms.Label
+          $rs.Text = $rreason; $rs.AutoSize = $false; $rs.TextAlign = 'MiddleRight'
+          $rs.Size = New-Object Drawing.Size(94, 20)
+          $rs.Location = New-Object Drawing.Point(($W - 24 - 94), $y)
+          $rs.Font = New-Object Drawing.Font('Microsoft YaHei UI',7.75)
+          $rs.ForeColor = [Drawing.Color]::FromArgb(150,96,96)
+          $rs.BackColor = [Drawing.Color]::Transparent
+          $script:panel.Controls.Add($rs)
+          if($cu){
+            $cb = Get-PanelLink '   充值 >' ('打开该线路的控制台/充值页: ' + $cu) ([scriptblock]::Create('try{ Start-Process '''' }catch{}')) 'green'
+            $cb.Size = New-Object Drawing.Size(56,20)
+            $cb.Location = New-Object Drawing.Point(($W - 14 - 56),$y)
+            $script:panel.Controls.Add($cb)
+          }
+          $y += 20
+        }
+      }
+      $y += 4
+    }
+
+    # 段 2: 在线线路 -> 由来 / 充值
+    $y = Show-PanelSection ('在线线路（' + $live.Count + ' 条）· 点名字看由来，点充值进控制台') $y
+    foreach($r in $live){
+      $rid = [string]$r.id
+      if($rid -eq 'autoclaw' -or $rid -eq 'zcode-context'){ continue }
+      $nm = $shortNames[$rid]; if(-not $nm){ $nm = $rid }
+      $stTxt = [string]$r.right
+      $ln = Get-PanelLink ('  ' + $nm) ('状态: ' + $stTxt + "`n点击打开 models-origin.md 的由来小节") ({ param($s2,$e) try{ Open-OriginLink ([string]$s2.Tag) '' }catch{} }) 'blue'
+      $ln.Tag = $rid
+      $ln.Location = New-Object Drawing.Point(12,$y)
+      $script:panel.Controls.Add($ln)
+      $cu = $script:chargeUrl[$rid]
+      if($cu){
+        $cb = Get-PanelLink '   充值 >' ('打开该线路的控制台/充值页: ' + $cu) ([scriptblock]::Create('try{ Start-Process ''' + $cu + ''' }catch{}')) 'green'
+        $cb.Size = New-Object Drawing.Size(56,20)
+        $cb.Location = New-Object Drawing.Point(($W - 32 - 56),$y)
+        $script:panel.Controls.Add($cb)
+      }
+      $y += 20
+    }
+    $y += 4
+
+    # 段 3: 工作台 / 工具入口
+    $y = Show-PanelSection '工作台 / 工具' $y
+    $tools = @(
+      @('  ▸ Air-Sora 工作台', '打开 Air-Sora 工作台（本机 5181，兼容 8643，LAN 作回退）', ({ Open-AirSoraWorkbench })),
+      @('  ▸ 任务星图（任务池）', '打开 127.0.0.1:8770/tasks 任务池', ({ try{ Start-Process 'http://127.0.0.1:8770/tasks' }catch{} })),
+      @('  ▸ 网页版额度条', '打开 http://127.0.0.1:8801/ （手机/局域网也能看）', ({ try{ Start-Process 'http://127.0.0.1:8801/' }catch{} })),
+      @('  ▸ 模型由来全表', '打开 models-origin.md，一处看清所有线路的出处/额度规矩', ({ try{ Start-Process ('file:///' + (Join-Path $base 'models-origin.md').Replace('\','/')) }catch{} })),
+      @('  ▸ 台账目录', '打开 tokens 目录（TOKENS.json 等台账）', ({ Start-Process explorer.exe $TOKDIR })),
+      @('  ▸ 显示设置…', '设置额度条显示几条线、是否显示断线/需付费线路', ({ Show-SettingsForm }))
+    )
+    foreach($tt in $tools){
+      $tl = Get-PanelLink $tt[0] $tt[1] $tt[2] 'blue'
+      $tl.Location = New-Object Drawing.Point(12,$y)
+      $script:panel.Controls.Add($tl)
+      $y += 20
+    }
+    $y += 6
+
+    $script:panel.AutoScrollMinSize = New-Object Drawing.Size(0,$y)
+    $script:panelNeedH = $y
+    Write-Log ("panel built: h=" + $y + " ctl=" + $script:panel.Controls.Count + " dead=" + @($script:removedBuf).Count)
+    return $y
+  }catch{
+    Write-Log ('panel build failed: ' + $_.Exception.Message)
+    return 0
+  }
+}
+
+# 布局: 面板展开时窗体贴着主条左下缘往下生长(同宽同左缘), 主条始终在窗口顶部原位置
+function Set-PanelGeometry {
+  # 窗口顶部锚定: 展开/收起只加减高度, Top 保持不变 -> 「面板」按钮位置不动, 不会被二次点击误关。
+  $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+  $hdrH = $f.Height - $script:panelH   # 主条高度(不含面板)
+  if($script:panelOpen){
+    # 2026-12-13: 底部固定托盘栏占位, 面板高 = 目标总高 - 主条 - 托盘栏
+    $barH = 0
+    try{ if($script:launchBar){ $barH = [int]$script:launchBar.Height } }catch{}
+    $pct = [int]$script:cfg.heightPct; if($pct -lt 30){ $pct = 30 }; if($pct -gt 95){ $pct = 95 }
+    $targetTotal = [int][Math]::Min([int]($wa.Height * $pct / 100.0), ($wa.Height - 16))
+    $script:panelH = [int]($targetTotal - $HDR - $barH)
+    if($script:panelH -lt 120){ $script:panelH = 120 }
+    $script:panel.Location = New-Object Drawing.Point(0, $HDR)
+    $script:panel.Size = New-Object Drawing.Size($W, $script:panelH)
+    try{ Update-PanelScroll }catch{}
+    $script:panel.Visible = $true
+    if($script:launchBar){ $script:launchBar.Visible = $true; $script:launchBar.BringToFront() }
+    $f.Height = $HDR + $script:panelH + $barH
+    $hdrBtn.Text = [string][char]0x25B4 + ' 收起'
+  }else{
+    $script:panelH = 0
+    $script:panel.Visible = $false
+    try{ if($script:launchBar){ $script:launchBar.Visible = $false } }catch{}
+    $f.Height = $script:hdrH
+    $hdrBtn.Text = [string][char]0x25BE + ' 面板'
+  }
+  $hdrBtn.Location = New-Object Drawing.Point(([int]$W - 104), 8)
+}
+
+function Toggle-MeterPanel {
+  # 只开合底部明细面板(不再左右滑出 300px 侧边栏)。
+  # 关键1: 展开底边不得越过任务栏 —— 默认停靠右下角, 展开时整窗上移到刚好容纳 fullH。
+  # 关键2: 「面板」按钮在窗口内固定右下, 窗口 Height 变化时按钮屏幕坐标不变, 不会因重排落到鼠标下被二次点击关掉。
+  $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+  # 主条高固定按收起态标准高算(不随当前窗口高推, 否则窗口高被别处改过时会算偏)
+  $hdrH = [int]$script:hdrH
+  if($hdrH -lt 20){ $hdrH = 302 }
+  $script:panelOpen = -not $script:panelOpen
+  $script:drawerOpen = $false              # 老侧边栏彻底退役
+  try{ $drawer.Visible = $false }catch{}
+  try{ $script:wbTimer.Stop() }catch{}
+  if($script:panelOpen){
+    try{ Update-DrawerRows }catch{}
+    try{ Start-AirSoraFetch }catch{}
+    try{ Update-DrawerWorkbench }catch{}
+    [void](Update-MeterPanel)
+    # 2026-12-13: 底部固定托盘栏占位
+    $barH = 0
+    try{ if($script:launchBar){ $barH = [int]$script:launchBar.Height } }catch{}
+    # 目标总高 = 屏幕工作区 * heightPct%
+    $pct = [int]$script:cfg.heightPct; if($pct -lt 30){ $pct = 30 }; if($pct -gt 95){ $pct = 95 }
+    $targetTotal = [int][Math]::Min([int]($wa.Height * $pct / 100.0), ($wa.Height - 16))
+    # 面板高 = 目标总高 - 主条($HDR) - 托盘栏
+    $desired = [int]($targetTotal - $HDR - $barH)
+    if($desired -lt 120){ $desired = 120 }
+    $script:panelH = $desired
+    # 整窗 = 主条 + 面板 + 托盘栏, 底边贴工作区底部
+    $totalH = $HDR + $script:panelH + $barH
+    $newTop = [int]($wa.Bottom - 8 - $totalH)
+    if($newTop -lt $wa.Top){ $newTop = [int]$wa.Top }
+    $f.Location = New-Object Drawing.Point(($wa.Right - $W - 8), $newTop)
+    $f.Height = $totalH
+    $script:panel.Location = New-Object Drawing.Point(0, $HDR)
+    $script:panel.Size = New-Object Drawing.Size($W, $script:panelH)
+    $f.Top = $newTop                       # 先定高再对齐底缘, 保证底边不离任务栏
+    $script:panel.Visible = $true
+    try{ $script:panel.BringToFront() }catch{}   # 2026-12-13: 主列表控件按行高覆盖全窗, 面板必须置顶否则被盖住
+    try{
+      if($script:launchBar){
+        $script:launchBar.Visible = $true
+        $script:launchBar.BringToFront()
+        Update-LaunchStatus
+      }
+    }catch{}
+    try{ Update-PanelScroll }catch{}
+    $hdrBtn.Text = [string][char]0x25B4 + ' 收起'
+  }else{
+    $script:panelH = 0
+    $script:panel.Visible = $false
+    try{ if($script:launchBar){ $script:launchBar.Visible = $false } }catch{}
+    try{ $script:panelScroll.Visible = $false }catch{}
+    $f.Height = $hdrH
+    $f.Location = New-Object Drawing.Point(($wa.Right - $W - 8), ($wa.Bottom - $f.Height - 8))
+    $hdrBtn.Text = [string][char]0x25BE + ' 面板'
+  }
+  $hdrBtn.Location = New-Object Drawing.Point(([int]$W - 104), 8)
+  Write-Log ('panel ' + $(if($script:panelOpen){'open'}else{'closed'}) + ' h=' + $script:panelH + ' top=' + $f.Top + ' need=' + $script:panelNeedH)
 }
 
 function Toggle-Drawer {
@@ -1737,20 +2216,31 @@ function New-ProviderRow([string]$id,[string]$name,[string]$right,[double]$frac,
 
 
   $rl = New-Object System.Windows.Forms.Label
-  $rl.Text=$right; $rl.AutoSize=$false; $rl.Size=New-Object Drawing.Size((Get-UINum 'rightW' 131),(Get-UINum 'nameH' 20))
-  $rl.Location=New-Object Drawing.Point((Get-UINum 'rightX' 254),(Get-UINum 'rightY' 6)); $rl.ForeColor=$C.dim
+  $rl.Text=$right; $rl.AutoSize=$false; $rl.Size=New-Object Drawing.Size((Get-UINum 'rightW' 180),(Get-UINum 'nameH' 20))
+  $rl.Location=New-Object Drawing.Point((Get-UINum 'rightX' 204),(Get-UINum 'rightY' 6)); $rl.ForeColor=$C.dim
   # 2026-12-07 右列可读性: 字号下限提到 8(不再缩到 6.5), 仍超则省略号
   $fit=8.25
   while($fit -gt 8.0){
     $tryF = New-Object Drawing.Font('Microsoft YaHei UI',$fit)
-    if([System.Windows.Forms.TextRenderer]::MeasureText($right,$tryF).Width -le 125){ break }
+    if([System.Windows.Forms.TextRenderer]::MeasureText($right,$tryF).Width -le 174){ break }
     $fit -= 0.25
   }
   $rl.Font=New-Object Drawing.Font('Microsoft YaHei UI',$fit); $rl.TextAlign='MiddleRight'
-  if([System.Windows.Forms.TextRenderer]::MeasureText($right,$rl.Font).Width -gt 131){ $rl.AutoEllipsis=$true }
+  if([System.Windows.Forms.TextRenderer]::MeasureText($right,$rl.Font).Width -gt 180){ $rl.AutoEllipsis=$true }
   $rl.BackColor=[Drawing.Color]::Transparent
 
-  foreach($ctl in @($ind,$dotL,$nm,$rl)){ $rp.Controls.Add($ctl) }
+  # [2026-12-13] 「ⓘ 由来」按钮: 点击用浏览器打开该线路的由来说明（models-origin.md 对应小节）
+  $ob = New-Object System.Windows.Forms.Label
+  $ob.Text = '由来>'; $ob.AutoSize = $false; $ob.Size = New-Object Drawing.Size(52,20)   # 2026-12-13 用纯文本避免 ⓘ 在 WinForms 下变问号
+  $obX = [int](Get-UINum 'nameX' 30) + [int](Get-UINum 'nameW' 98)
+  $obY = [int](Get-UINum 'nameY' 6)
+  $ob.Location = New-Object Drawing.Point($obX, $obY)
+  $ob.ForeColor = [Drawing.Color]::FromArgb(102,192,244); $ob.Font = New-Object Drawing.Font('Microsoft YaHei UI',8)
+  $ob.TextAlign = 'MiddleLeft'; $ob.BackColor = [Drawing.Color]::Transparent; $ob.Cursor = [System.Windows.Forms.Cursors]::Hand
+  $ob.Add_Click({ param($s2,$e) try{ Open-OriginLink ([string]$s2.Parent.Name -replace '^row-','') '' }catch{} })
+  $tipTip.SetToolTip($ob, "由来: 这个模型的出处/额度规矩/官方链接`n点击用浏览器打开 models-origin.md 对应小节")
+  $rl.Location = New-Object Drawing.Point(204, (Get-UINum 'rightY' 6))   # 右列左移 52px 给「ⓘ 由来」让位
+  foreach($ctl in @($ind,$dotL,$nm,$ob,$rl)){ $rp.Controls.Add($ctl) }
   foreach($ctl in @($rp,$ind,$dotL,$nm,$rl)){ Add-Mouse $ctl $id }
   if($tip){ $tipTip.SetToolTip($rp,$tip); $tipTip.SetToolTip($nm,$tip) }
   $list.Controls.Add($rp)
@@ -1770,22 +2260,30 @@ function New-ModelRow([string]$name,[string]$right,[double]$frac,$fillC,[string]
   if($short.Length -gt 34){ $short = $short.Substring(0,33) + '…' }
 
   $nm = New-Object System.Windows.Forms.Label
-  $nm.Text=$short; $nm.AutoSize=$false; $nm.Size=New-Object Drawing.Size(176,18)
+  $nm.Text=$short; $nm.AutoSize=$false; $nm.Size=New-Object Drawing.Size(162,18)
   $nm.Location=New-Object Drawing.Point(4,3)
   $nm.ForeColor = if($usable){ $C.txt } else { $C.gray }
   $nm.Font=New-Object Drawing.Font('Microsoft YaHei UI',8.25); $nm.BackColor=[Drawing.Color]::Transparent
 
 
   $rl = New-Object System.Windows.Forms.Label
-  $rl.Text=$right; $rl.AutoSize=$false; $rl.Size=New-Object Drawing.Size(95,18)    # 385 宽: 右缘 361 = 模型行缘 373-12（原 70 宽右缘 336, 同步 +25）
-  $rl.Location=New-Object Drawing.Point(266,3)
+  $rl.Text=$right; $rl.AutoSize=$false; $rl.Size=New-Object Drawing.Size(89,18)    # 385 宽: 右缘 361 = 模型行缘 373-12（原 70 宽右缘 336, 同步 +25）
+  $rl.Location=New-Object Drawing.Point(272,3)
   $rl.ForeColor = $rightColor
   $rl.Font=New-Object Drawing.Font('Microsoft YaHei UI',8.25); $rl.TextAlign='MiddleRight'
   $rl.BackColor=[Drawing.Color]::Transparent
 
-  foreach($ctl in @($nm,$rl)){ $rp.Controls.Add($ctl) }
-  foreach($ctl in @($rp,$nm,$rl)){ Add-Mouse $ctl '' }
-  if($tip){ $tipTip.SetToolTip($rp,$tip); $tipTip.SetToolTip($nm,$tip) }
+  # [2026-12-13] 模型行「ⓘ」: 打开该线路的由来说明
+  $ob = New-Object System.Windows.Forms.Label
+  $ob.Text = '>'; $ob.AutoSize = $false; $ob.Size = New-Object Drawing.Size(14,18)
+  $ob.Location = New-Object Drawing.Point(($rw - 20), 3)
+  $ob.ForeColor = [Drawing.Color]::FromArgb(102,192,244); $ob.Font = New-Object Drawing.Font('Microsoft YaHei UI',9)
+  $ob.TextAlign = 'MiddleCenter'; $ob.BackColor = [Drawing.Color]::Transparent; $ob.Cursor = [System.Windows.Forms.Cursors]::Hand
+  $ob.Tag = $script:mdlOriginId
+  $ob.Add_Click({ param($s2,$e) try{ Open-OriginLink ([string]$s2.Tag) ([string]$s2.Parent.Controls[0].Text) }catch{} })
+  $tipTip.SetToolTip($ob, "由来: 打开出处/额度说明`n点击用浏览器打开 models-origin.md 对应小节")
+  foreach($ctl in @($nm,$rl,$ob)){ $rp.Controls.Add($ctl) }
+  foreach($ctl in @($rp,$nm,$rl)){ Add-Mouse $ctl '' }  if($tip){ $tipTip.SetToolTip($rp,$tip); $tipTip.SetToolTip($nm,$tip) }
   $list.Controls.Add($rp)
   $script:rowCtl += $rp
 }
@@ -1797,7 +2295,138 @@ $lineKey = @{
   'free-amd'='amd'; 'qiniu-conatus'='qiniu'; 'modelscope'='modelscope'
   'apinex'='apinex'; 'tokenrouter'='tokenrouter'; 'scnet-tokenplan'='scnet-tokenplan'
 }
+# ===== 模型「由来」链接（2026-12-13 用户要求：所有模型加链接、允许检查由来）=====
+# 用途: 额度条每行右侧一个「ⓘ 由来」小字，点击后用浏览器打开 models-origin.md 的对应小节
+#       小节内写明: 模型是什么 / 官方出处链接 / 额度规矩 / 本机数据源；可自行上网复核。
+# 维护: 新增线路在 $script:originSlug 里加一行 id -> md 里的 <a id>；md 正文在本目录 models-origin.md。
+$script:originSlug = @{
+  'autoclaw'          = 'autoclaw'
+  'zcode-context'     = 'zcode-context'
+  'zhipu'             = 'zhipu'
+  'magpie-zen'        = 'magpie'
+  'opencode-zen-builtin' = 'opencode-zen'
+  'free-amd'          = 'amd'
+  'modelscope'        = 'modelscope'
+  'moma-deepseek'     = 'moma'
+  'qiniu-conatus'     = 'qiniu'
+  'deepseek-official' = 'deepseek-official'
+  'groq'              = 'groq'
+  'openai-gemini'     = 'openai-gemini'
+  'scnet-token-plan'  = 'scnet'
+  'scnet-maas'        = 'scnet'
+  'scnet-tokenplan'   = 'scnet'
+  'gitcode-codingplan' = 'gitcode'
+  'baizhi'            = 'baizhi'
+  'tokenrouter'       = 'tokenrouter'
+  'apinex'            = 'apinex'
+  'fulu'              = 'fulu'
+  'ruizhixiong'       = 'ruizhixiong'
+}
+function Get-OriginUrl([string]$id, [string]$modelName){
+  # 2026-12-13: 已移除线路(rm:xxx) 也能查到来由
+  $oid = ([string]$id).Trim()
+  $slug = $script:originSlug[$oid]
+  if(-not $slug){ $slug = $script:originSlug[($oid -replace '^rm:','')] }
+  $md = Join-Path $base 'models-origin.md'
+  try{
+    if($slug -and (Test-Path $md)){
+      return ('file:///' + ($md.Replace('\','/')) + '#' + $slug)
+    }
+    # 没有小节: 退到台账在线文档手册（含全部线路由来/口径）
+    return ('file:///' + ((Join-Path $TOKDIR 'FREE-LINES.md').Replace('\','/')))
+  }catch{ return $null }
+}
+function Open-OriginLink([string]$id, [string]$modelName){
+  try{
+    $u = Get-OriginUrl $id $modelName
+    if($u){
+      # 2026-12-13 修: Start-Process 不支持 file:///...#锚点，改为取真实路径用系统默认程序打开
+      $real = $u
+      if($u.Contains('#')){ $real = $u.Substring(0, $u.IndexOf('#')) }
+      $real = $real.Substring(8).Replace('/', [char]92)
+      try{ Start-Process $real }catch{ try{ Start-Process notepad.exe $real }catch{ Write-Log ('open origin: no handler for ' + $real) } }
+      Write-Log ('open origin: ' + $id + ' -> ' + $real)
+    }
+  }catch{ Write-Log ('open origin failed: ' + $_.Exception.Message) }
+}
+# ===== /模型「由来」链接 =====
 
+# AutoClaw 实时采集（2026-12-12 修：AutoClaw 行此前只读手写缓存 autoclaw-credits.json，12-06 后从未更新，
+# 且该文件被写成带 BOM，而 Read-Utf8Json 用 Encoding.UTF8 读取时 ConvertFrom-Json 会因 BOM 抛错返回 $null → 整行消失）
+# 数据源: AutoClaw 应用日志 logs\model-token-usage.log（每次模型调用一行 JSON，含 model.global / usage.total）
+#   模型名以日志实测为准（解决「设置写 Auto 最高、实际路由到别的模型」的显示错位）
+#   本会话 token 取最后一条消息的上下文 total（累计单调增长，可当会话上下文用量）
+#   今天 token 为当天全部调用 total 求和
+function Update-AutoClawCreditsCore {
+  $out = Join-Path $TOKDIR 'autoclaw-credits.json'
+  $old = Read-Utf8Json $out
+  # 1) 找日志（AutoClaw-official\logs 优先，其次 accounts\*\logs）
+  $cands = @()
+  # 2026-12-12 坑: powershell -File 模式下 $env:APPDATA 可能为空（同 alen-remote-panel up.ps1），必须回退
+  $appdata = if($env:APPDATA){ $env:APPDATA } else { Join-Path $env:USERPROFILE 'AppData\Roaming' }
+  $base1 = Join-Path $appdata 'AutoClaw-official\logs'
+  if(Test-Path $base1){ $cands += Get-ChildItem $base1 -Filter 'model-token-usage.log' -File -ErrorAction SilentlyContinue }
+  $base2 = Join-Path $appdata 'AutoClaw-official\accounts'
+  if(Test-Path $base2){ $cands += Get-ChildItem $base2 -Directory -ErrorAction SilentlyContinue | ForEach-Object { Get-ChildItem (Join-Path $_.FullName 'logs') -Filter 'model-token-usage.log' -File -ErrorAction SilentlyContinue } }
+  $lf = $cands | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+  if(-not $lf){ return }
+  if($old -and $old.tokFile -eq $lf.FullName -and ([datetime]$old.updated) -ge $lf.LastWriteTime.AddSeconds(-2)){ return }  # 源未变不重复解析
+  $obj = $null
+  try{
+    # 只读尾部 4MB
+    $fs = [System.IO.File]::Open($lf.FullName, 'Open', 'Read', 'ReadWrite')
+    try{
+      $start = [Math]::Max(0, $fs.Length - 4MB)
+      $fs.Seek($start, 'Begin') | Out-Null
+      $buf = New-Object byte[] ($fs.Length - $start)
+      $read = 0
+      while($read -lt $buf.Length){ $n2 = $fs.Read($buf, $read, $buf.Length - $read); if($n2 -le 0){ break }; $read += $n2 }
+      $text = [System.Text.Encoding]::UTF8.GetString($buf, 0, $read)
+    } finally { $fs.Dispose() }
+    $arr = $text -split "`n"
+    $last = $null; $today = 0L; $calls = 0; $dayPrefix = (Get-Date).ToString('yyyy-MM-dd')
+    foreach($ln in $arr){
+      $s2 = ([string]$ln).Trim()
+      if($s2.Length -lt 20){ continue }
+      if($s2.IndexOf('"zwork.model.token_usage.record"') -lt 0){ continue }
+      try{ $j = $s2 | ConvertFrom-Json }catch{ continue }
+      if($j.level -ne 'info'){ continue }
+      $c = $j.context
+      if(-not $c -or -not $c.total){ continue }
+      $last = $j
+      if(([string]$j.timestamp).StartsWith($dayPrefix)){ $today += [int64]$c.total; $calls++ }
+    }
+    if(-not $last){ return }
+    $lc = $last.context
+    $mu = $lc.modelUsage
+    $modelName = $null
+    if($mu -and $mu.model -and $mu.model.global){ $modelName = [string]$mu.model.global }
+    elseif($mu -and $mu.modelId){ $modelName = [string]$mu.modelId }
+    elseif($lc.model){ $modelName = [string]$lc.model }
+    $provider = if($lc.provider){ [string]$lc.provider } else { "custom" }
+    $balance = $null
+    if($old -and $null -ne $old.balance){ $balance = [double]$old.balance }
+    $balAt = if($old -and $old.balanceSource -eq 'zcode-session'){ [string]$old.balanceUpdated } else { '' }
+    $obj = [pscustomobject]@{
+      balance        = $balance
+      balanceSource  = if($balance -ne $null){ 'zcode-session' } else { 'none' }
+      balanceUpdated = $balAt
+      model          = if($modelName){ $modelName } else { 'Auto' }
+      provider       = $provider
+      sessionTokens  = [int64]$lc.total
+      cacheRead      = [int64]$lc.cacheRead
+      lastInput      = [int64]$lc.input
+      lastOutput     = [int64]$lc.output
+      msgItems       = [int64]$lc.messageItems
+      todayTokens    = [int64]$today
+      todayCalls     = [int]$calls
+      lastAt         = [string]$last.timestamp
+      updated        = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
+      tokFile        = [string]$lf.FullName
+    }
+    [System.IO.File]::WriteAllText($out, ($obj | ConvertTo-Json -Depth 4), (New-Object System.Text.UTF8Encoding $false))
+  } catch { Write-Log ("autoclaw-credits 采集失败: " + $_.Exception.Message) }
+}
 # ZCode 会话上下文容量（把 ZCode 界面的「上下文容量」合并进额度条）
 # 数据源: ~/.zcode/cli/rollout/model-io-*.jsonl（每次模型调用一行, 取最近一次完整记录的 usage）
 function Update-ZCodeContext {
@@ -1895,9 +2524,12 @@ function Add-LineDetail([string]$id,[string]$right,[int]$modelCount,$map){
 
 function Build-Rows{
   [void](Update-ZCodeContext)   # 每次重建前刷新 ZCode 上下文数据（源文件未变则秒过）
+[void](Update-AutoClawCreditsCore)   # 2026-12-12: 从 AutoClaw model-token-usage.log 采集模型名/积分/会话 token（源未变则秒过）
   foreach($r in $script:rowCtl){ try{ $r.Dispose() }catch{} }
   $script:rowCtl = @()
   $script:provIds = @()
+  $script:removedBuf = @()
+  if($null -eq $script:showRemoved){ $script:showRemoved = $false }
   $script:bzRowY = -1
   $script:bzDone = $false
   $script:dsRowY = -1
@@ -1920,7 +2552,7 @@ function Build-Rows{
     $items = @()
     foreach($t in $tok.tokens){
       if($t.id -eq 'scnet-token-plan'){ continue }
-      if($t.status -like 'removed*'){ continue }
+      if($t.status -like 'removed*'){ $script:removedBuf += $t; continue }
       $items += $t
     }
     $rankMap = @{}
@@ -1932,6 +2564,15 @@ function Build-Rows{
       $items = @($items | Sort-Object -Property @{Expression={ Row-Sink $_ $lineMap $keyMap }}, @{Expression={ Line-Rank $_.id $rankMap }})
     }
     $script:recLines = @()
+    # [2026-12-13 面板重做 / 用户口径「保持 6 个红线左右」] 主条只显示前 maxRows 条(缺省 6),
+    # 超出的线进底部明细面板「更多线路」段, 主条高度可控、椭圆不被挤压。
+    $maxRows = [int]$script:cfg.maxRows
+    if($maxRows -lt 3){ $maxRows = 3 }
+    $script:overflowBuf = @()
+    if($items.Count -gt $maxRows){
+      $script:overflowBuf = @($items[$maxRows..($items.Count-1)])
+      $items = @($items[0..($maxRows-1)])
+    }
     foreach($t in $items){
       $nm = $shortNames[$t.id]; if(-not $nm){ $nm = $t.id }
       $tip = [string]$t.provider
@@ -2171,6 +2812,7 @@ function Build-Rows{
               if($mfrac -le 0.12){ $mfill=$C.red } elseif($mfrac -le 0.3){ $mfill=$C.orange }
             }
           }
+          $script:mdlOriginId = [string]$t.id
           $mtip = [string]$m.name
           if($m.tier){ $mtip += "`n档位: $($m.tier)" }
           if($m.note){ $mtip += "`n$($m.note)" }
@@ -2213,6 +2855,7 @@ function Build-Rows{
         $y += $ROWH + $GAP
         if($cexp -and $mdl.Count -gt 0){
           foreach($mm in $mdl){
+            $script:mdlOriginId = [string]$cid
             New-ModelRow ([string]$mm.name) '—' 0.0 $C.gray $ctip $y $true $C.dim $C.mrowBrd
             $y += $MODELH + 2
           }
@@ -2224,28 +2867,58 @@ function Build-Rows{
     }
   }
 
-  # [2026-12-06] AutoClaw 会话积分 + 当前模型行（数据源: tokens\autoclaw-credits.json 缓存, 由 ZCode 会话刷新）
+  # [2026-12-13 面板重做] 已移除/断线/需付费线路不再垫在额度条里(用户口径: 收起时只留 6 条左右),
+  # 这些移到「面板」底部明细「断线/需付费」段, 是否显示由设置 showDead 控制; 这里只在主条末行放提示。
+  if(@($script:removedBuf).Count -gt 0){
+    $script:recLines += [pscustomobject]@{ id='__removed__'; line=''; name=('已移除 ' + @($script:removedBuf).Count + ' 条'); ok=$false; dot=$C.gray; right='点「面板」查看' }
+    $rmTip = '这些线路已在 TOKENS.json 标记为 removed (断线/到期/需付费), 明细在「面板」底部; 续费/修复后去掉 removed 标记即恢复显示'
+    New-ProviderRow '__removed__' ('断线/需付费 ' + @($script:removedBuf).Count + ' 条') '点面板查看' 0.0 $C.gray $C.gray $rmTip $y $false $false $C.rowBrd
+    $y += $ROWH + $GAP
+  }
+  if(@($script:overflowBuf).Count -gt 0){
+    $moreTip = '超出设置显示条数(' + [string][int]$script:cfg.maxRows + '): ' + ((@($script:overflowBuf) | ForEach-Object { [string]$_.id }) -join ', ') + $script:NL + '点「面板」在底部明细查看, 右键设置可改条数'
+    New-ProviderRow '__more__' ('还有 ' + @($script:overflowBuf).Count + ' 条') '点面板查看' 0.0 $C.gray $C.gray $moreTip $y $false $false $C.rowBrd
+    $y += $ROWH + $GAP
+  }
+
+  # [2026-12-06 建 / 2026-12-12 修] AutoClaw 当前模型 + 会话 tokens 行
+  # 旧版只看 balance：缓存过期、为空或 JSON 带 BOM 解析失败时整行消失。
+  # 新版只要有采集结果就显示；积分拿不到显示「积分待同步」，不再整行消失。
   $acFile = Join-Path $TOKDIR 'autoclaw-credits.json'
   $ac = Read-Utf8Json $acFile
-  if($ac -and ($null -ne $ac.balance) -and ([double]$ac.balance -ge 0)){
+  if($ac){
     try{
-      $acBal = [double]$ac.balance
-      $acModel = if($ac.model){ [string]$ac.model } else { 'Auto' }
-      $acRight = "$acModel·$([int]$acBal)积分"
-      $acFrac = [Math]::Max(0.02, [Math]::Min(1.0, $acBal/1000.0))
+      $acModel = if($ac.model){ @([string]$ac.model)[0].Trim() } else { 'Auto' }   # 2026-12-13 修: model 字段若是数组，"$acModel·..." 会退化成 Object[] 相加报 op_Addition
+      $acBal = $null
+      if($null -ne $ac.balance -and "$($ac.balance)" -ne ''){ $acBal = [double]$ac.balance }
+      $acModelStr = @($acModel)[0]
+      $acRight = if($acBal -ne $null){ "$acModelStr·$([int]$acBal)积分" } else { "$acModelStr·积分待同步(缓存过期)" }
+      $acFrac = if($acBal -ne $null){ [Math]::Max(0.02, [Math]::Min(1.0, $acBal/1000.0)) } else { 1.0 }
       $acFill = $C.green
-      if($acBal -le 100){ $acFill=$C.orange }
-      if($acBal -le 30){ $acFill=$C.red }
+      if($acBal -ne $null -and $acBal -le 100){ $acFill = $C.orange }
+      if($acBal -ne $null -and $acBal -le 30){ $acFill = $C.red }
+      if($acBal -eq $null){ $acFill = $C.gray }
+      $script:mdlOriginId = 'autoclaw'
       $acDot = [Drawing.Color]::FromArgb(186,140,255)   # AutoClaw 专属紫点
-      $acTip = "AutoClaw (ZCode) 会话积分余额`n模型: $acModel`n更新: $($ac.updated)`n刷新: ZCode 会话更新 autoclaw-credits.json 后自动生效"
+      $acSess = if($null -ne $ac.sessionTokens){ [int64]$ac.sessionTokens } else { 0 }
+      $acTip = "AutoClaw 当前线路"
+      if($ac.provider){ $acTip += "`n模型: $acModel ($($ac.provider))" } else { $acTip += "`n模型: $acModel" }
+      if($acBal -ne $null){
+        if($ac.balanceUpdated){ $acTip += "`n会话积分: $([int]$acBal) (缓存更新 $($ac.balanceUpdated))" } else { $acTip += "`n会话积分: $([int]$acBal)" }
+      } else {
+        $acTip += "`n会话积分: 未同步 (积分只在云端，自动采集抓不到；在 AutoClaw 顶部栏看到数值后写回 autoclaw-credits.json 的 balance 字段即可)"
+      }
+      $acTip += "`n本会话 tokens: $($acSess.ToString('N0')) · 消息 $($ac.msgItems) 条"
+      if($null -ne $ac.todayTokens){ $acTip += "`n今日 tokens: $(([int64]$ac.todayTokens).ToString('N0')) · 调用 $($ac.todayCalls) 次" }
+      $acTip += "`n最近一次调用: $($ac.lastAt)"
+      $acTip += "`n采集: $($ac.updated) (数据源 model-token-usage.log，自动刷新)"
       $script:provIds += 'autoclaw'
       New-ProviderRow 'autoclaw' 'AutoClaw' $acRight $acFrac $acDot $acFill $acTip $y $false $false $C.rowBrd
       $n++   # 2026-12-12: AutoClaw 行原本漏计数，导致标题「N 条线」比实际少 1
-      $script:recLines += [pscustomobject]@{ id='autoclaw'; line='autoclaw'; name='AutoClaw'; ok=($acBal -gt 0); dot=$acDot; right=$acRight }
+      $script:recLines += [pscustomobject]@{ id='autoclaw'; line='autoclaw'; name='AutoClaw'; ok=$true; dot=$acDot; right=$acRight }
       $y += $ROWH + $GAP
-    }catch{ Write-Log ('autoclaw row failed: ' + $_.Exception.Message) }
+    }catch{ Write-Log ('autoclaw row failed: ' + $_.Exception.Message + ' @ ' + $_.InvocationInfo.ScriptLineNumber) }
   }
-
   $contentH = [Math]::Max(0, $y)
   $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
   $maxH = [Math]::Max(200, $wa.Height - 80)
@@ -2255,25 +2928,25 @@ function Build-Rows{
   else{ $f.Height = [int][Math]::Min(($HDR + $contentH + 10), $maxH) }
   $list.Size = New-Object Drawing.Size($W, ($f.Height - $HDR))
   $list.AutoScrollMinSize = New-Object Drawing.Size(0, ($contentH + 6))
-  if($script:drawerOpen){
-    # 展开态: 右缘锚定（fX+fW 恒定）、fY 不变; 主条列本地 X 右移 SBW, 屏幕位置不动
-    $drawer.Visible = $true
-    $f.Width = $W + $script:SBW
-    $drawer.Size = New-Object Drawing.Size($script:SBW, $f.Height)
-    $drawer.AutoScrollMinSize = New-Object Drawing.Size(0, ($script:wbBottomY))
-    $f.Location = New-Object Drawing.Point(([Math]::Max($wa.Left, ($wa.Right - $W - $script:SBW - 8))), ($wa.Bottom - $f.Height - 8))
-    $title.Location  = New-Object Drawing.Point((12 + $script:SBW), 9)
-    $sub.Location    = New-Object Drawing.Point(($script:subX + $script:SBW), 11)
-    $hdrBtn.Location = New-Object Drawing.Point(($W - 86 + $script:SBW), 9)
-    $list.Location   = New-Object Drawing.Point($script:SBW, $HDR)
-    # 2026-12-12: 展开侧边栏时隐藏「网页」按钮, 不让它被合并进右侧面板
-    if($script:webBtn){ $script:webBtn.Visible = $false }
+  # [2026-12-13 面板重做] 展开态 = 底部明细面板(同宽同左缘向下长), 主条始终在窗口顶部原位
+  if($script:panelOpen){
+    $f.Location = New-Object Drawing.Point(($wa.Right - $W - 8), $f.Top)
+    $title.Location  = New-Object Drawing.Point(12, 9)
+    $sub.Size        = New-Object Drawing.Size(212, 20)
+    $sub.Location    = New-Object Drawing.Point(([int]$W - 104 - 6 - 212), 11)
+    if($script:webBtn){ $script:webBtn.Visible = $true }
+    $hdrBtn.Location = New-Object Drawing.Point(([int]$W - 104), 8)
+    $list.Location   = New-Object Drawing.Point(0, $HDR)
+    try{ [void](Update-MeterPanel) }catch{}
+    Set-PanelGeometry
   }else{
     $f.Location = New-Object Drawing.Point(($wa.Right - $W - 8), ($wa.Bottom - $f.Height - 8))
+        # [2026-12-13 面板重做] 收起态标题栏三段式: 标题(12..112) / 副标(中段右对齐) / 「▾ 面板」按钮(右端), 互不重叠
     $title.Location  = New-Object Drawing.Point(12, 9)
-    $sub.Location    = New-Object Drawing.Point($script:subX, 11)
-    if($script:webBtn){ $script:webBtn.Location = New-Object Drawing.Point((Get-UINum 'webBtnX' 150), 9); $script:webBtn.Visible = $true }
-    $hdrBtn.Location = New-Object Drawing.Point(($W - 86), 9)
+    $sub.Size        = New-Object Drawing.Size(212, 20)
+    $sub.Location    = New-Object Drawing.Point(([int]$W - 104 - 6 - 212), 11)
+    if($script:webBtn){ $script:webBtn.Location = New-Object Drawing.Point(([int]$W - 104 - 6 - 212 - 8 - 52), 10); $script:webBtn.Visible = $true }
+    $hdrBtn.Location = New-Object Drawing.Point(([int]$W - 104), 8)
     $list.Location   = New-Object Drawing.Point(0, $HDR)
   }
   $sub.Text = ('{0} 条线 · {1}' -f $n, [DateTime]::Now.ToString('HH:mm'))
@@ -2319,9 +2992,26 @@ $i1=$cm.Items.Add('立即刷新');        $i1.Add_Click({ [void](Build-Rows) })
 $iAs=$cm.Items.Add('AIR-Sora 工作台'); $iAs.Add_Click({ Open-AirSoraWorkbench })   # 2026-12-06: 优先本机 5181, 兼容 8643, LAN 仅作回退
 $iMap=$cm.Items.Add('任务星图');       $iMap.Add_Click({ try{ Start-Process 'http://127.0.0.1:8770/tasks'; Write-Log 'menu: open task map' }catch{} })
 $i2=$cm.Items.Add('置顶 开/关');      $i2.Add_Click({ $f.TopMost = -not $f.TopMost })
+$iR=$cm.Items.Add('面板底部显示断线/需付费线路 开/关'); $iR.Add_Click({ $script:cfg.showDead = -not [bool]$script:cfg.showDead; Save-MeterCfg; [void](Build-Rows); if($script:panelOpen){ [void](Update-MeterPanel) } })
+# 2026-12-13: 面板高度占比快捷调整（屏幕工作区百分比）
+# 2026-12-14 修: PS5.1 下 ToolStripMenuItem.DropDownItems.Add 抛 NotSupportedException,
+#   改为「点一次循环切档 40→50→60→70→80→40」, 不用子菜单。
+$iH = $cm.Items.Add('面板高度占比：点击切换 (40/50/60/70/80%)')
+$iH.Add_Click({
+  $seq = @(40,50,60,70,80)
+  $cur = [int]$script:cfg.heightPct
+  $idx = [Array]::IndexOf($seq, $cur)
+  if($idx -lt 0){ $idx = 0 } else { $idx = ($idx + 1) % $seq.Count }
+  $script:cfg.heightPct = $seq[$idx]
+  Save-MeterCfg
+  try{ [void](Build-Rows) }catch{}
+  try{ if($script:panelOpen){ [void](Update-MeterPanel); Set-PanelGeometry } }catch{}
+  Write-Log ('heightPct -> ' + $script:cfg.heightPct)
+})
 $i5=$cm.Items.Add('全部展开');        $i5.Add_Click({ foreach($id in $script:provIds){ $script:expanded[$id]=$true }; [void](Build-Rows) })
 $i6=$cm.Items.Add('全部收起');        $i6.Add_Click({ $script:expanded=@{}; [void](Build-Rows) })
 $i9=$cm.Items.Add('⚙ 设置（手写接入）…'); $i9.Add_Click({ Show-SettingsForm })
+$iO=$cm.Items.Add('模型由来（全部模型的出处/额度说明）'); $iO.Add_Click({ try{ Start-Process ('file:///' + (Join-Path $base 'models-origin.md').Replace('\','/')); Write-Log 'menu: open models-origin.md' }catch{} })   # 2026-12-13 用途: 集中查看所有模型由来
 $i3=$cm.Items.Add('打开台账目录');    $i3.Add_Click({ Start-Process explorer.exe $TOKDIR })
 # 2026-12-07: 软件清理工具入口 (CleanupTool.ps1, 扫描/隔离/还原; 方案四=卸载但保留)
 $iCl=$cm.Items.Add('🧹 软件清理（扫描/卸载）…')
@@ -2585,6 +3275,11 @@ Invoke-LocalScan
 $rows = Build-Rows
 Write-Log ('shown rows=' + $rows)
 
+# 2026-12-13: 启动即展开面板到 890px（用户要求底部留空间放托盘快捷启动）
+try{
+  if(-not $script:panelOpen){ Toggle-MeterPanel }
+}catch{ Write-Log ('auto-open panel failed: ' + $_.Exception.Message) }
+
 # [2026-11-29 浮动窗退役] ScheduleFloat.ps1 / TaskPoolFloat.ps1 已下线（文件存档为 retired-*.ps1.txt），
 # 活信息合并进 AirSoraPanel.ps1 标题下状态条；提示仅保留主条 ◀AIR-Sora 按钮变色（Set-HdrBtnAlert）
 # [2026-11-30 整合令] AirSoraPanel.ps1 协作台 / WechatCollector.ps1 收集器 两个独立进程一并退役：
@@ -2599,3 +3294,8 @@ try{ $script:wcTimer.Start() }catch{ Write-Log ('wcTimer start failed: ' + $_.Ex
 # [2026-11-29 浮动窗退役] 原两段浮动窗退出联动 Kill 已删除（ScheduleFloat/TaskPoolFloat 已下线）
 # [2026-11-30 整合令] AIR-Sora 协作台退出 Kill 已删除（该独立进程已退役，功能并入主条侧边栏）
 Write-Log 'closed'
+
+# DIAG-EXIT-20261213
+$f.Add_FormClosed({ param($s,$e) ; try{ [IO.File]::AppendAllText('D:\Backup\Documents\deepseek-harness\TokenMeter\_diag.log', ("FormClosed " + (Get-Date -f "HH:mm:ss") + " reason=" + $e.CloseReason + "`r`n")) }catch{} })
+$f.Add_FormClosing({ param($s,$e) ; try{ [IO.File]::AppendAllText('D:\Backup\Documents\deepseek-harness\TokenMeter\_diag.log', ("FormClosing " + (Get-Date -f "HH:mm:ss") + " reason=" + $e.CloseReason + "`r`n")) }catch{} })
+try{ [IO.File]::AppendAllText('D:\Backup\Documents\deepseek-harness\TokenMeter\_diag.log', ("script-end " + (Get-Date -f "HH:mm:ss") + "`r`n")) }catch{}

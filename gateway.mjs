@@ -7,6 +7,8 @@
 // 策略：AMD 只 GET 不对话；scnet/gitcode/baizhi 属"仅交互式/本地daemon"，不进网关（违约风险）。
 // 认证头用拼接构造，避免本机密钥脱敏把字面量改写坏语法。
 import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import http from "node:http";
 
 const OC = "C:/Users/Administrator/.config/opencode/opencode.json";
@@ -51,6 +53,60 @@ const EXTRA_LINES = [
   },
 ]
 
+// 模型能力表：标出只收纯文本 content 的模型/线路。
+// 依据 provider_registry.json 里手写的备注 + 实测：
+//   zhipu/glm-4-flash 带图会话必报「messages.content.type 参数非法，取值范围 ['text']」
+// 没列在这里的按"可能是视觉模型"处理（数组格式照发，失败再降级重试）。
+// 用途：给所有模型一个显式的纯文本标记，让网关知道该压平 content 还是原样发。
+const PURE_TEXT_LINES = new Set([]); // 线路级纯文本改由 registry 的 vision 字段判定（逐模型更准）            // 整条线只接字符串 content
+const PURE_TEXT_MODELS_LEGACY = new Set([
+  "glm-4-flash", "GLM-5.3-Flash", "glm5.3-flash", "glm-5.3-flash", "glm-5.2", "glm-4.7", "glm-4.5-air", "qwen-flash",
+  "DeepSeek-V4.1-Flash", "DeepSeek-V4-Flash", "Hy4-flash", "Qwen3.8-27B", "Gemma-4-31B-IT",
+]);
+// ---- 能力表：以 provider_registry.json 为单一事实源 ----
+// 用途：避免这里的手写名单与实测冲突（例如 DeepSeek-V4.1-Flash 实测能吃图）。
+let REG_CAP = null;
+function loadRegistryCapability() {
+  if (REG_CAP) return REG_CAP;
+  REG_CAP = { byId: new Map(), byLine: new Map() };
+  try {
+    const raw = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "provider_registry.json"), "utf8");
+    const d = JSON.parse(raw.replace(/^\uFEFF/, ""));
+    for (const [pid, p] of Object.entries(d.providers || {})) {
+      let allText = true, n = 0;
+      for (const [mk, m] of Object.entries(p.models || {})) {
+        n += 1;
+        if (m.vision !== false) allText = false;
+        if (m.vision === false) {
+          REG_CAP.byId.set(mk, true);
+          if (m.id) REG_CAP.byId.set(m.id, true);
+        }
+      }
+      if (n > 0 && allText) REG_CAP.byLine.set(pid, true);
+    }
+  } catch (e) {
+    gwLog("能力表读取失败，退回内置名单: " + e.message);
+  }
+  return REG_CAP;
+}
+
+// 兜底名单：registry 读不到时使用（已按 2026-12-13 实测剔除 DeepSeek-V4.1-Flash）
+const FALLBACK_TEXT_ONLY = new Set([
+  "glm-4-flash", "GLM-5.3-Flash", "glm5.3-flash", "glm-5.3-flash", "glm-5.2", "glm-4.7", "glm-4.5-air", "qwen-flash",
+  "DeepSeek-V4-Flash", "Hy4-flash", "Qwen3.8-27B",
+]);
+
+function isTextOnlyModel(key) {
+  const k = String(key || "");
+  if (!k) return false;
+  const cap = loadRegistryCapability();
+  if (cap.byId.has(k)) return true;
+  const bare = k.split("/").pop();
+  if (cap.byId.has(bare)) return true;
+  // registry 未覆盖（未知）时用兜底名单
+  return FALLBACK_TEXT_ONLY.has(k) || FALLBACK_TEXT_ONLY.has(bare);
+}
+
 // 台账 -> 可对话线路（含 key）
 function lines() {
   const oc = jread(OC, { provider: {} }) || { provider: {} };
@@ -87,8 +143,9 @@ function lines() {
     const rk = order.has(lineId) ? order.get(lineId) : (order.has(pid) ? order.get(pid) : 900);
     out.push({
       pid, line: lineId, base: base.replace(/\/+$/, ""), key, models,
-      ids: models.map(k => ({ key: k, id: entry.models[k]?.id || k })),
+      ids: models.map(k => ({ key: k, id: entry.models[k]?.id || k, textOnly: isTextOnlyModel(k) })),
       rank: rk, live: okv ? !!okv.ok : null,
+      textOnly: PURE_TEXT_LINES.has(pid) || loadRegistryCapability().byLine.has(pid) || models.every(k => isTextOnlyModel(k)),
     });
   }
   return out.concat(EXTRA_LINES).sort((a, b) => a.rank - b.rank);
@@ -115,6 +172,28 @@ function cooldownFor(line, status, err) {
   if (status === 401 || status === 402 || /subscription|billing|insufficient/i.test(String(err || ""))) until = now + 6 * 3600000;
   cooldown[line] = { until, status: status || 0, reason: String(err || "").slice(0, 120), at: now };
   saveCooldown();
+}
+
+// 纯文本线路降级：部分上游（GLM-4-Flash 等）只收 messages[].content 为字符串，
+// 收到 [{type:"text"},{type:"image_url"}] 这种视觉数组会回
+//   messages.content.type 参数非法，取值范围 ['text']
+// 这里把数组压平成字符串，图片这类非文本 part 丢弃并留一行说明，避免整条线路被打成 400。
+// 用途：让带图会话掉到免费文本线时退化为"只发文字"，而不是报错。
+function flattenContent(body) {
+  if (!body || !Array.isArray(body.messages)) return { body, dropped: 0 };
+  let dropped = 0;
+  const messages = body.messages.map((m) => {
+    if (!m || !Array.isArray(m.content)) return m;
+    const texts = [];
+    for (const p of m.content) {
+      if (typeof p === "string") texts.push(p);
+      else if (p && p.type === "text" && typeof p.text === "string") texts.push(p.text);
+      else if (p && (p.type === "image_url" || p.type === "image" || p.type === "input_image")) dropped += 1;
+    }
+    const joined = texts.join("\n").trim() || "（本条只含图片，已丢弃）";
+    return { ...m, content: joined };
+  });
+  return { body: { ...body, messages }, dropped };
 }
 
 async function upstream(l, modelId, body, timeoutMs) {
@@ -172,12 +251,43 @@ const server = http.createServer(async (req, res) => {
       : l.ids[0].id;
     const t = { ...body };
     delete t.stream; delete t.model;
+    // 纯文本线路（或已重试到兜底）时压平 content：
+    // 否则带图会话落到 glm-4-flash 会回 messages.content.type 参数非法。
+    let send = { ...t, stream: wantStream };
+    if (l.textOnly || pinModel && isTextOnlyModel(pinModel)) {
+      const f = flattenContent(send);
+      if (f.dropped) {
+        send = f.body;
+        log(`降级为纯文本 ${l.line}/${modelId} 丢弃图片 ${f.dropped} 处`);
+      }
+    }
     try {
-      const { r, ms } = await upstream(l, modelId, { ...t, stream: wantStream }, wantStream ? 300000 : 90000);
+      const { r, ms } = await upstream(l, modelId, send, wantStream ? 300000 : 90000);
       if (!r.ok) {
         const txt = await r.text();
         tried.push({ line: l.line, status: r.status, ms });
         // 400/404 = 请求本身不对（模型名/参数），不是线路故障：直接回错，不封线
+        // 400/404 = 请求本身不对（模型名/参数）：先试一次纯文本降级；
+        // 若这条线被标 textOnly 就不用再试（说明不是 content 形状的锅）。
+        if ((r.status === 400 || r.status === 404) && !l.textOnly) {
+          const f = flattenContent(send);
+          if (f.dropped) {
+            log(`400 后降级重试 ${l.line}/${modelId} 丢弃图片 ${f.dropped} 处`);
+            const r2 = await upstream(l, modelId, f.body, wantStream ? 300000 : 90000);
+            if (r2.r.ok) {
+              if (wantStream) {
+                res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache", "X-ALEN-Line": l.line, "X-ALEN-Model": modelId, "X-ALEN-Degraded": "text" });
+                const rd = r2.r.body.getReader();
+                while (true) { const { done, value } = await rd.read(); if (done) break; res.write(Buffer.from(value)); }
+                res.end(); return;
+              }
+              const j2 = await r2.r.json();
+              j2.model = `${l.pid}/${modelId}`;
+              j2.x_alen = { line: l.line, ms: r2.ms, tried, degraded: "text" };
+              return sendJson(res, 200, j2);
+            }
+          }
+        }
         if (r.status === 400 || r.status === 404) {
           log(`请求级错误 ${l.line} ${r.status} ${txt.slice(0, 80)}`);
           return sendJson(res, r.status, { error: { message: `${l.line}: ${txt.slice(0, 200)}` }, tried });
