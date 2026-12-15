@@ -1640,7 +1640,7 @@ $script:panel     = New-Object System.Windows.Forms.Panel
 $script:panel.BackColor = [Drawing.Color]::FromArgb(18,20,25)
 # [2026-12-13] 手动竖向滚动: AutoScroll 在内容高于面板时会自行裁剪, 14 条断线线会漏显; 改由 VScrollBar 控制 Panel.Top
 $script:panel.AutoScroll = $false
-$script:panel.Visible = $false
+$script:panel.Visible = $true
 $script:panelScroll = New-Object System.Windows.Forms.VScrollBar
 $script:panelScroll.Visible = $false
 $script:panelScroll.Width = 14
@@ -1670,14 +1670,17 @@ $script:launchItems = @(
 #       用面板同一套 $y 坐标, 跟随 VScrollBar 一起滚; 每次面板重建都重新生成。
 function Add-LaunchRowsToPanel([int]$y){
   $y = Show-PanelSection ('托盘快捷启动 · 一键拉起（' + @($script:launchItems).Count + ' 个）') $y
-  $gw = 200; $gh = 84; $gapX = 8; $gapY = 6
-  $gx = 12
+  # 2026-12-15: 一行4个, 最多2行可见；超出面板滚动下拉
+  $cols = 4; $maxRows = 2; $gapX = 8; $gapY = 6; $gx = 12
+  $gw = [int][Math]::Floor((($W - 32) - $gapX * ($cols - 1)) / $cols)   # 4列铺满
+  $icon = [int][Math]::Min(278, ($gw - 8))   # 请求278x278；受列宽限制自动夹紧
+  $gh = ($icon + 52)   # 图标 + 名称 + 状态
   $ci = 0
   foreach($li in $script:launchItems){
     $exePath = [string]$li.Exe
     $dirPath = [string]$li.Dir
-    $bx = $gx + ($ci % 2) * ($gw + $gapX)
-    $by = $y + [int][Math]::Floor($ci / 2) * ($gh + $gapY)
+    $bx = $gx + ($ci % $cols) * ($gw + $gapX)
+    $by = $y + [int][Math]::Floor($ci / $cols) * ($gh + $gapY)
     $grp = New-Object System.Windows.Forms.Panel
     $grp.BackColor = [Drawing.Color]::FromArgb(32,34,40)
     $grp.Size = New-Object Drawing.Size($gw, $gh)
@@ -1685,13 +1688,13 @@ function Add-LaunchRowsToPanel([int]$y){
     $grp.Cursor = [System.Windows.Forms.Cursors]::Hand
     $pb = New-Object System.Windows.Forms.PictureBox
     $pb.SizeMode = 'Zoom'
-    $pb.Size = New-Object Drawing.Size(18, 18)
-    $pb.Location = New-Object Drawing.Point(([int]($gw/2) - 9), 14)
+    $pb.Size = New-Object Drawing.Size([Math]::Min(278, $gw - 8), [Math]::Min(278, $gw - 8))
+    $pb.Location = New-Object Drawing.Point(([int]($gw/2) - [int]([Math]::Min(278, $gw - 8)/2)), 4)
     $pb.BackColor = [Drawing.Color]::Transparent
     try{
       if(Test-Path -LiteralPath $exePath){
         $ic = [System.Drawing.Icon]::ExtractAssociatedIcon($exePath)
-        if($ic){ $pb.Image = ($ic.ToBitmap()).GetThumbnailImage(18,18,$null,[IntPtr]::Zero) }
+        if($ic){ $pb.Image = ($ic.ToBitmap()).GetThumbnailImage(278,278,$null,[IntPtr]::Zero) }
       }
     }catch{ }
     if($null -eq $pb.Image){
@@ -1703,7 +1706,7 @@ function Add-LaunchRowsToPanel([int]$y){
     $nm.Text = [string]$li.Name
     $nm.AutoSize = $false; $nm.TextAlign = 'MiddleCenter'
     $nm.Size = New-Object Drawing.Size($gw, 18)
-    $nm.Location = New-Object Drawing.Point(0, 46)
+    $nm.Location = New-Object Drawing.Point(0, ([Math]::Min(278, $gw - 8) + 8))
     $nm.Font = New-Object Drawing.Font('Microsoft YaHei UI',(7.5+0))
     $nm.ForeColor = [Drawing.Color]::FromArgb(200,205,214)
     $nm.BackColor = [Drawing.Color]::Transparent
@@ -1714,7 +1717,7 @@ function Add-LaunchRowsToPanel([int]$y){
     $st.FlatStyle = 'Flat'
     [void]$st.Items.AddRange([string[]]@('⏳ 运行中','未启动','缺失'))
     $st.Size = New-Object Drawing.Size($gw, 20)
-    $st.Location = New-Object Drawing.Point(0, 60)
+    $st.Location = New-Object Drawing.Point(0, ([Math]::Min(278, $gw - 8) + 28))
     $st.Font = New-Object Drawing.Font('Microsoft YaHei UI',(7+0))
     $st.BackColor = [Drawing.Color]::FromArgb(26,28,33)
     $st.ForeColor = [Drawing.Color]::FromArgb(120,126,138)
@@ -1726,7 +1729,8 @@ function Add-LaunchRowsToPanel([int]$y){
     $script:launchStatus[$grp] = $st
     $ci++
   }
-  $rows = [int][Math]::Ceiling(@($script:launchItems).Count / 2)
+  $rows = [int][Math]::Ceiling(@($script:launchItems).Count / $cols)
+  # 最多显示2行；超出部分仍在面板内，可用滚动条下拉(像满清福尔多)
   return ($y + $rows * ($gh + $gapY) + 2)
 }
 
@@ -1942,85 +1946,62 @@ function Update-MeterPanel {
 
 # 布局: 面板展开时窗体贴着主条左下缘往下生长(同宽同左缘), 主条始终在窗口顶部原位置
 function Set-PanelGeometry {
-  # 窗口顶部锚定: 展开/收起只加减高度, Top 保持不变 -> 「面板」按钮位置不动, 不会被二次点击误关。
+  # 2026-12-15: 取消折叠模式，窗口始终按固定高度展示明细
   $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-  $hdrH = $f.Height - $script:panelH   # 主条高度(不含面板)
-  if($script:panelOpen){
-    # 2026-12-14: 托盘已合进面板, 不再占独立底栏高度
-    $barH = 0
-    $pct = [int]$script:cfg.heightPct; if($pct -lt 30){ $pct = 30 }; if($pct -gt 95){ $pct = 95 }
-    $targetTotal = [int][Math]::Min([int]($wa.Height * $pct / 100.0), ($wa.Height - 16)) - 205
-    if($targetTotal -lt 300){ $targetTotal = 300 }
-    $script:panelH = [int]($targetTotal - $HDR - $barH)
-    if($script:panelH -lt 120){ $script:panelH = 120 }
-    $script:panel.Location = New-Object Drawing.Point(0, $HDR)
-    $script:panel.Size = New-Object Drawing.Size($W, $script:panelH)
-    try{ Update-PanelScroll }catch{}
-    $script:panel.Visible = $true
-    try{ Update-LaunchStatus }catch{}
-    $f.Height = $HDR + $script:panelH + $barH
-    $hdrBtn.Text = [string][char]0x25B4 + ' 收起'
-  }else{
-    $script:panelH = 0
-    $script:panel.Visible = $false
-
-    $f.Height = $script:hdrH
-    $hdrBtn.Text = [string][char]0x25BE + ' 面板'
-  }
+  $script:panelOpen = $true
+  $barH = 0
+  $pct = [int]$script:cfg.heightPct; if($pct -lt 30){ $pct = 30 }; if($pct -gt 95){ $pct = 95 }
+  $targetTotal = [int][Math]::Min([int]($wa.Height * $pct / 100.0), ($wa.Height - 16)) - 205
+  if($targetTotal -lt 300){ $targetTotal = 300 }
+  $script:panelH = [int]($targetTotal - $HDR - $barH)
+  if($script:panelH -lt 120){ $script:panelH = 120 }
+  $script:panel.Location = New-Object Drawing.Point(0, $HDR)
+  $script:panel.Size = New-Object Drawing.Size($W, $script:panelH)
+  try{ Update-PanelScroll }catch{}
+  $script:panel.Visible = $true
+  try{ Update-LaunchStatus }catch{}
+  $f.Height = $HDR + $script:panelH + $barH
+  $newTop = [int]($wa.Bottom - 8 - $f.Height)
+  if($newTop -lt $wa.Top){ $newTop = [int]$wa.Top }
+  $f.Location = New-Object Drawing.Point(($wa.Right - $W - 8), $newTop)
+  $hdrBtn.Text = [char]0x25BE + ' 明细'
   $hdrBtn.Location = New-Object Drawing.Point(([int]$W - 104), 8)
 }
 
+
 function Toggle-MeterPanel {
-  # 只开合底部明细面板(不再左右滑出 300px 侧边栏)。
-  # 关键1: 展开底边不得越过任务栏 —— 默认停靠右下角, 展开时整窗上移到刚好容纳 fullH。
-  # 关键2: 「面板」按钮在窗口内固定右下, 窗口 Height 变化时按钮屏幕坐标不变, 不会因重排落到鼠标下被二次点击关掉。
-  $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-  # 主条高固定按收起态标准高算(不随当前窗口高推, 否则窗口高被别处改过时会算偏)
-  $hdrH = [int]$script:hdrH
-  if($hdrH -lt 20){ $hdrH = 302 }
-  $script:panelOpen = -not $script:panelOpen
-  $script:drawerOpen = $false              # 老侧边栏彻底退役
+  # 2026-12-15: 取消展开/收起模式，始终使用同一个窗口直接展示明细（用户要求）
+  $script:panelOpen = $true
+  $script:drawerOpen = $false
   try{ $drawer.Visible = $false }catch{}
   try{ $script:wbTimer.Stop() }catch{}
-  if($script:panelOpen){
-    try{ Update-DrawerRows }catch{}
-    try{ Start-AirSoraFetch }catch{}
-    try{ Update-DrawerWorkbench }catch{}
-    [void](Update-MeterPanel)
-    # 2026-12-14: 托盘已合进面板, 不再占独立底栏高度
-    $barH = 0
-    # 目标总高 = 屏幕工作区 * heightPct%
-    $pct = [int]$script:cfg.heightPct; if($pct -lt 30){ $pct = 30 }; if($pct -gt 95){ $pct = 95 }
-    $targetTotal = [int][Math]::Min([int]($wa.Height * $pct / 100.0), ($wa.Height - 16)) - 205
-    if($targetTotal -lt 300){ $targetTotal = 300 }
-    # 面板高 = 目标总高 - 主条($HDR) - 托盘栏
-    $desired = [int]($targetTotal - $HDR - $barH)
-    if($desired -lt 120){ $desired = 120 }
-    $script:panelH = $desired
-    # 整窗 = 主条 + 面板 + 托盘栏, 底边贴工作区底部
-    $totalH = $HDR + $script:panelH + $barH
-    $newTop = [int]($wa.Bottom - 8 - $totalH)
-    if($newTop -lt $wa.Top){ $newTop = [int]$wa.Top }
-    $f.Location = New-Object Drawing.Point(($wa.Right - $W - 8), $newTop)
-    $f.Height = $totalH
-    $script:panel.Location = New-Object Drawing.Point(0, $HDR)
-    $script:panel.Size = New-Object Drawing.Size($W, $script:panelH)
-    $f.Top = $newTop                       # 先定高再对齐底缘, 保证底边不离任务栏
-    $script:panel.Visible = $true
-    try{ $script:panel.BringToFront() }catch{}   # 2026-12-13: 主列表控件按行高覆盖全窗, 面板必须置顶否则被盖住
-    try{ Update-LaunchStatus }catch{}
-    try{ Update-PanelScroll }catch{}
-    $hdrBtn.Text = [string][char]0x25B4 + ' 收起'
-  }else{
-    $script:panelH = 0
-    $script:panel.Visible = $false
-    try{ $script:panelScroll.Visible = $false }catch{}
-    $f.Height = $hdrH
-    $f.Location = New-Object Drawing.Point(($wa.Right - $W - 8), ($wa.Bottom - $f.Height - 8))
-    $hdrBtn.Text = [string][char]0x25BE + ' 面板'
-  }
+  try{ Update-DrawerRows }catch{}
+  try{ Start-AirSoraFetch }catch{}
+  try{ Update-DrawerWorkbench }catch{}
+  [void](Update-MeterPanel)
+  $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+  $barH = 0
+  $pct = [int]$script:cfg.heightPct; if($pct -lt 30){ $pct = 30 }; if($pct -gt 95){ $pct = 95 }
+  $targetTotal = [int][Math]::Min([int]($wa.Height * $pct / 100.0), ($wa.Height - 16)) - 205
+  if($targetTotal -lt 300){ $targetTotal = 300 }
+  $desired = [int]($targetTotal - $HDR - $barH)
+  if($desired -lt 120){ $desired = 120 }
+  $script:panelH = $desired
+  $totalH = $HDR + $script:panelH + $barH
+  $newTop = [int]($wa.Bottom - 8 - $totalH)
+  if($newTop -lt $wa.Top){ $newTop = [int]$wa.Top }
+  $f.Location = New-Object Drawing.Point(($wa.Right - $W - 8), $newTop)
+  $f.Height = $totalH
+  $script:panel.Location = New-Object Drawing.Point(0, $HDR)
+  $script:panel.Size = New-Object Drawing.Size($W, $script:panelH)
+  $f.Top = $newTop
+  $script:panel.Visible = $true
+  try{ $script:panel.BringToFront() }catch{}
+  try{ Update-LaunchStatus }catch{}
+  try{ Update-PanelScroll }catch{}
+  $hdrBtn.Text = [string][char]0x25BE + ' 明细'
   $hdrBtn.Location = New-Object Drawing.Point(([int]$W - 104), 8)
-  Write-Log ('panel ' + $(if($script:panelOpen){'open'}else{'closed'}) + ' h=' + $script:panelH + ' top=' + $f.Top + ' need=' + $script:panelNeedH)
+  Write-Log ('panel fixed-open h=' + $script:panelH + ' top=' + $f.Top)
 }
 
 function Toggle-Drawer {
@@ -3445,7 +3426,7 @@ Write-Log ('shown rows=' + $rows)
 
 # 2026-12-13: 启动即展开面板到 890px（用户要求底部留空间放托盘快捷启动）
 try{
-  if(-not $script:panelOpen){ Toggle-MeterPanel }
+  if(-not $script:panelOpen){ $script:panelOpen = $true }; Toggle-MeterPanel
 }catch{ Write-Log ('auto-open panel failed: ' + $_.Exception.Message) }
 
 # [2026-11-29 浮动窗退役] ScheduleFloat.ps1 / TaskPoolFloat.ps1 已下线（文件存档为 retired-*.ps1.txt），
