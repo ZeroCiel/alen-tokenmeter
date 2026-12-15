@@ -133,7 +133,7 @@
     "fitFloor": 8.0,
     "fitMeasure": 125,
     "ellipsisAt": 131,
-    "fontBoostPx": 1.6
+    "fontBoostPx": 0
   },
   "web": {
     "_comment": "Web bar is responsive: geometry above is a desktop reference, not a hard pixel lock. Web keeps the same color, rhythm and metrics but scales to viewport.",
