@@ -3039,31 +3039,17 @@ function Build-Rows{
   $maxH = [Math]::Max(200, $wa.Height - 80)
   # v2.0: 侧边栏向左展开, 列表不再纵向下移（drawerExtra 已废除）; 窗体高度只由内容决定
   # [2026-11-30 整合令] 展开态窗体高度取「内容高 与 工作台高 SBH」的较大者，底部锚定上长
-  if($script:drawerOpen){ $f.Height = [int][Math]::Min([Math]::Max(($HDR + $contentH + 10), $script:SBH), $maxH) }
-  else{ $f.Height = [int][Math]::Min(($HDR + $contentH + 10), $maxH) }
-  $list.Size = New-Object Drawing.Size($W, ($f.Height - $HDR))
-  $list.AutoScrollMinSize = New-Object Drawing.Size(0, ($contentH + 6))
-  # [2026-12-13 面板重做] 展开态 = 底部明细面板(同宽同左缘向下长), 主条始终在窗口顶部原位
-  if($script:panelOpen){
-    $f.Location = New-Object Drawing.Point(($wa.Right - $W - 8), $f.Top)
-    $title.Location  = New-Object Drawing.Point(12, 9)
-    $sub.Size        = New-Object Drawing.Size(212, 20)
-    $sub.Location    = New-Object Drawing.Point(([int]$W - 104 - 6 - 212), 11)
-    # 2026-12-14: webBtn 已移除
-    $hdrBtn.Location = New-Object Drawing.Point(([int]$W - 104), 8)
-    $list.Location   = New-Object Drawing.Point(0, $HDR)
-    try{ [void](Update-MeterPanel) }catch{}
-    Set-PanelGeometry
-  }else{
-    $f.Location = New-Object Drawing.Point(($wa.Right - $W - 8), ($wa.Bottom - $f.Height - 8))
-        # [2026-12-13 面板重做] 收起态标题栏三段式: 标题(12..112) / 副标(中段右对齐) / 「▾ 面板」按钮(右端), 互不重叠
-    $title.Location  = New-Object Drawing.Point(12, 9)
-    $sub.Size        = New-Object Drawing.Size(212, 20)
-    $sub.Location    = New-Object Drawing.Point(([int]$W - 104 - 6 - 212), 11)
-    # 2026-12-14: webBtn 已移除
-    $hdrBtn.Location = New-Object Drawing.Point(([int]$W - 104), 8)
-    $list.Location   = New-Object Drawing.Point(0, $HDR)
-  }
+  # 2026-12-15: 删除“模式一”(上方紧凑行列表)；只保留“模式二”(明细面板窗口)
+  $list.Visible = $false
+  $list.Size = New-Object Drawing.Size($W, 0)
+  $list.AutoScrollMinSize = New-Object Drawing.Size(0, 0)
+  $script:panelOpen = $true
+  try{ [void](Update-MeterPanel) }catch{}
+  Set-PanelGeometry
+  $title.Location  = New-Object Drawing.Point(12, 9)
+  $sub.Size        = New-Object Drawing.Size(212, 20)
+  $sub.Location    = New-Object Drawing.Point(([int]$W - 104 - 6 - 212), 11)
+  $hdrBtn.Location = New-Object Drawing.Point(([int]$W - 104), 8)
   $sub.Text = ('{0} 条线 · {1}' -f $n, [DateTime]::Now.ToString('HH:mm'))
   if($script:bzBtn){
     $script:bzBtn.Text = if((Get-BaizhiDailyText) -eq '待验证'){ '验证' }else{ '领取' }
